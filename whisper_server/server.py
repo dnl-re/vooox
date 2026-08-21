@@ -24,7 +24,41 @@ import wave
 from pathlib import Path
 
 import websockets
-from faster_whisper import WhisperModel
+
+
+def _preload_nvidia_libs() -> None:
+    """Make the pip-installed CUDA libraries loadable.
+
+    CTranslate2 dlopen()s libcublas / libcudnn by soname at the first GPU
+    inference call. The `nvidia-*-cu12` wheels install those under
+    `site-packages/nvidia/*/lib`, which is not on the dynamic linker's search
+    path — PyTorch normally fixes this up, and we don't depend on PyTorch. So
+    load them here with RTLD_GLOBAL before faster_whisper is imported.
+
+    Some of these libraries depend on each other (libcublas needs
+    libcublasLt), so failures are retried until a pass makes no progress.
+    """
+    import ctypes
+    import glob
+    import sysconfig
+
+    site = sysconfig.get_paths()["purelib"]
+    pending = sorted(glob.glob(os.path.join(site, "nvidia", "*", "lib", "lib*.so.*")))
+    while pending:
+        failed = []
+        for path in pending:
+            try:
+                ctypes.CDLL(path, mode=ctypes.RTLD_GLOBAL)
+            except OSError:
+                failed.append(path)
+        if len(failed) == len(pending):
+            break  # no progress — remaining libs are genuinely unusable
+        pending = failed
+
+
+_preload_nvidia_libs()
+
+from faster_whisper import WhisperModel  # noqa: E402 — must follow the preload
 
 # ── config ──────────────────────────────────────────────────────────────────
 

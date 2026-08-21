@@ -125,9 +125,7 @@ pub fn now_rfc3339() -> String {
 mod tests {
     use super::*;
     use std::env;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::ENV_LOCK;
 
     fn with_temp_data<F: FnOnce()>(f: F) {
         let _lock = ENV_LOCK.lock().unwrap();

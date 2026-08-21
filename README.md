@@ -4,17 +4,19 @@
 
 # vooox
 
-Lokale Speech-to-Text-Desktop-App für Linux. Globalen Shortcut drücken, sprechen, nochmal drücken — der transkribierte Text wird direkt an der Cursor-Position eingefügt. Alles läuft offline auf dem eigenen Rechner.
+Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sprechen, nochmal drücken — der transkribierte Text wird direkt ins fokussierte Fenster eingefügt. Alles läuft offline auf dem eigenen Rechner.
 
 ## Features
 
-- **Push-to-Talk oder Toggle** über globalen Shortcut
+- **Toggle-Aufnahme** über ein Tastenkürzel des Compositors (`vooox --toggle`)
 - **faster-whisper** (CTranslate2) als Engine — CPU oder optional CUDA-GPU
 - **Streaming**: Segmente erscheinen im Overlay sobald Whisper sie liefert
-- **Auto-Paste** an die zuletzt aktive Fenster-/Cursorposition mit Clipboard-Restore
-- **Zwei-stufige Text-Injection**: `xdotool` → `enigo` (XTest-Fallback)
+- **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore
+- **Text-Injection** über eine virtuelle Tastatur auf `/dev/uinput` — kein Root, kein Daemon
+- **Zwischenablage über `wlr-data-control`** (`wl-copy`), funktioniert ohne Fenster-Fokus
+- **Overlay ohne Fokusklau** per `wlr-layer-shell`: das Zielfenster behält die Tastatur
 - **First-Run-Setup-Wizard**: System-Check, isoliertes Python-venv, optionale GPU-Pakete, Modell-Auswahl
-- **Settings-UI** mit Live-Mikrofon-Pegel, Modell-Download/Löschen, GPU-Status, Shortcut-Bindung
+- **Settings-UI** mit Live-Mikrofon-Pegel, Modell-Download/Löschen, GPU-Status, kopierbarem niri-Keybind
 - **Tray-Icon** und Verlauf der letzten 50 Transkriptionen (JSONL)
 - **AppImage**-Distribution (~3 MB Binary, Python-Welt wird User-lokal aufgebaut)
 
@@ -24,8 +26,8 @@ Lokale Speech-to-Text-Desktop-App für Linux. Globalen Shortcut drücken, sprech
 Rust-Binary (vooox)
 ├── GTK4 UI-Thread     — Settings, Overlay-Pille, Tray
 ├── Audio-Thread       — cpal-Mikrofon-Capture
-├── Shortcut-Thread    — rdev globaler Key-Listener
-├── TextInjector       — xdotool → enigo
+├── layer_window.rs    — Layer-Shell-Overlay, unten mittig verankert
+├── paste.rs           — uinput-Tastatur + Zielfenster über niri-IPC
 └── WhisperClient      — WebSocket zum Python-Sidecar
 
 Python-Sidecar (whisper_server/server.py)
@@ -48,7 +50,23 @@ chmod +x vooox-x86_64.AppImage
 
 Beim ersten Start führt der Wizard durch System-Check, venv-Setup (~600 MB), optionale GPU-Installation und Modell-Auswahl.
 
-> **Hinweis:** Nur unter X11 entwickelt und getestet. Wayland wird **nicht** unterstützt — globale Shortcuts und Text-Injection an Fremdfenster funktionieren dort nicht.
+### Tastenkürzel einrichten
+
+Unter Wayland vergibt der Compositor die Tastenkürzel. Für niri in `~/.config/niri/config.kdl`:
+
+```kdl
+binds {
+    Mod+Shift+Space { spawn "vooox" "--toggle"; }
+}
+```
+
+Den Block gibt es auch zum Kopieren in den Einstellungen unter „Tastenkürzel".
+
+> **Hinweis:** Entwickelt und getestet unter **niri**. Vorausgesetzt werden `wlr-layer-shell`
+> (für das Overlay), `wl-clipboard` (für die Zwischenablage — ein Wayland-Client darf die
+> Selection sonst nur mit Fokus setzen, und das Overlay nimmt bewusst keinen) und
+> Schreibrecht auf `/dev/uinput` (für Auto-Paste; systemd vergibt es beim Login per ACL). Andere wlroots-Compositoren sollten funktionieren, sind aber
+> ungetestet; unter GNOME/KDE fehlt Layer-Shell. X11 wird nicht mehr unterstützt.
 
 ### Aus Source bauen
 

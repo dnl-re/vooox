@@ -1,6 +1,7 @@
 use crate::paths;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 
 /// Returns the path to the Python interpreter to use for the sidecar.
@@ -29,10 +30,22 @@ pub fn spawn_sidecar() -> Result<(Child, u16), String> {
         .clone();
 
     let python = python_command();
-    let mut child = Command::new(&python)
-        .arg(&server_path)
+    let mut cmd = Command::new(&python);
+    cmd.arg(&server_path)
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::inherit());
+
+    // Tie the sidecar's lifetime to ours at the kernel level. Without this a
+    // hard kill of vooox (SIGKILL, crash) leaves the sidecar running — and it
+    // holds several GB of VRAM, so the next start then fails with CUDA OOM.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start sidecar ({}): {e}", python.display()))?;
 

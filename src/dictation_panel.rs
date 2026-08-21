@@ -1,9 +1,9 @@
 use crate::audio;
 use crate::config::{Config, PanelMode};
 use crate::history::{History, HistoryEntry};
+use crate::layer_window;
+use crate::paste::{self, VirtualKeyboard};
 use crate::tray::{AppCommand, WHISPER_MODELS};
-use crate::window_state::{monitor_key, WindowState};
-use crate::x11_window;
 use crossbeam_channel::Sender;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -17,7 +17,6 @@ use gtk4::{
 
 const CSS: &str = r#"
 .status-rec  { color: #ff4444; font-weight: bold; }
-.status-ptt  { color: #c93cff; font-weight: bold; }
 .status-proc { color: #ffaa00; font-weight: bold; }
 .status-idle { color: #888888; }
 .copy-btn-done { background-color: #26a269; color: white; }
@@ -47,9 +46,6 @@ window.dictation-window { background: transparent; }
     0%   { opacity: 0.35; }
     50%  { opacity: 1.0;  }
     100% { opacity: 0.35; }
-}
-.pill-dot-ptt {
-    color: #c93cff;
 }
 .pill-dot-proc {
     color: #ffaa00;
@@ -97,13 +93,12 @@ pub struct DictationPanel {
     timer_source: Rc<RefCell<Option<glib::SourceId>>>,
     timer_seconds: Rc<RefCell<u32>>,
     base_text: Rc<RefCell<String>>,
-    win_state: Rc<RefCell<WindowState>>,
     mode: Rc<Cell<PanelMode>>,
     mode_action: gio::SimpleAction,
     processing_started_at: Rc<Cell<Option<std::time::Instant>>>,
-    /// XID of the window that had focus when the current recording started.
-    /// Used to refocus the target window for auto-paste.
-    prev_active_xid: Rc<RefCell<Option<String>>>,
+    /// Virtual keyboard on /dev/uinput, opened once at startup. None when the
+    /// device isn't writable — auto-paste then degrades to clipboard-only.
+    virtual_kb: Rc<RefCell<Option<VirtualKeyboard>>>,
     /// Set by [`arm_auto_paste`] before stop_recording is called; consumed
     /// by [`finish`] to decide whether to simulate Ctrl+V.
     pending_auto_paste: Rc<Cell<bool>>,
@@ -153,9 +148,20 @@ impl DictationPanel {
 
         // ── actions, gestures, lifecycle ──────────────────────────────────
         let mode_action = wire_kebab_actions(&window, &cmd_tx, &config, initial_mode);
-        let win_state = Rc::new(RefCell::new(WindowState::load()));
-        wire_close_request(&window, Rc::clone(&win_state));
-        wire_drag_gestures(&window, &header_box, &menu_btn, &pill_layout);
+        wire_close_request(&window);
+
+        // Overlay layer surface, anchored bottom-center. Done before the first
+        // present() so the compositor never sees a plain toplevel.
+        layer_window::init_overlay(&window);
+        layer_window::set_editable(&window, initial_mode == PanelMode::Window);
+
+        let virtual_kb = match VirtualKeyboard::open() {
+            Ok(kb) => Some(kb),
+            Err(e) => {
+                eprintln!("[auto-paste] no virtual keyboard: {e} — clipboard only");
+                None
+            }
+        };
 
         DictationPanel {
             window,
@@ -175,11 +181,10 @@ impl DictationPanel {
             timer_source: Rc::new(RefCell::new(None)),
             timer_seconds: Rc::new(RefCell::new(0)),
             base_text: Rc::new(RefCell::new(String::new())),
-            win_state,
             mode: Rc::new(Cell::new(initial_mode)),
             mode_action,
             processing_started_at: Rc::new(Cell::new(None)),
-            prev_active_xid: Rc::new(RefCell::new(None)),
+            virtual_kb: Rc::new(RefCell::new(virtual_kb)),
             pending_auto_paste: Rc::new(Cell::new(false)),
         }
     }
@@ -191,6 +196,8 @@ impl DictationPanel {
         }
         self.mode.set(mode);
         self.mode_action.set_state(&mode.as_str().to_variant());
+
+        layer_window::set_editable(&self.window, mode == PanelMode::Window);
 
         match mode {
             PanelMode::Window => {
@@ -211,33 +218,10 @@ impl DictationPanel {
     fn set_pill_dot_state(&self, state: PillDot) {
         self.pill_dot.remove_css_class("pill-dot-proc");
         self.pill_dot.remove_css_class("pill-dot-done");
-        self.pill_dot.remove_css_class("pill-dot-ptt");
         match state {
             PillDot::Recording => { /* base .pill-dot class only — pulses red */ }
             PillDot::Processing => self.pill_dot.add_css_class("pill-dot-proc"),
         }
-    }
-
-    /// Switch recording visuals between toggle-mode (red) and push-to-talk
-    /// (purple). Safe to call repeatedly. Only takes effect while in the
-    /// recording phase — processing/done visuals are not touched.
-    pub fn set_ptt_active(&self, active: bool) {
-        if active {
-            self.status_label.set_text("● Push-to-Talk");
-            self.status_label.remove_css_class("status-rec");
-            self.status_label.add_css_class("status-ptt");
-            self.pill_dot.add_css_class("pill-dot-ptt");
-            self.pill_phase.set(PillPhase::RecordingPtt);
-        } else {
-            self.status_label.set_text("● Aufnahme");
-            self.status_label.remove_css_class("status-ptt");
-            self.status_label.add_css_class("status-rec");
-            self.pill_dot.remove_css_class("pill-dot-ptt");
-            if self.pill_phase.get() == PillPhase::RecordingPtt {
-                self.pill_phase.set(PillPhase::Recording);
-            }
-        }
-        self.pill_waveform.queue_draw();
     }
 
     pub fn show_recording(&self, device: &cpal::Device) {
@@ -270,7 +254,6 @@ impl DictationPanel {
         self.status_label.set_text("● Aufnahme");
         self.status_label.remove_css_class("status-proc");
         self.status_label.remove_css_class("status-idle");
-        self.status_label.remove_css_class("status-ptt");
         self.status_label.add_css_class("status-rec");
 
         // icon-mode visuals
@@ -346,29 +329,8 @@ impl DictationPanel {
         });
         *self.timer_source.borrow_mut() = Some(id);
 
-        // Remember the previously active window so we can hand keyboard focus
-        // back to it after present() steals it for a moment — and so auto-paste
-        // can target it after the transcription is done.
-        let prev_active = x11_window::active_window_id();
-        *self.prev_active_xid.borrow_mut() = prev_active.clone();
-
         gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk4::Widget>);
         self.window.present();
-
-        let win = self.window.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-            position_next_to_cursor(&win);
-            let our_xid = x11_window::window_xid(&win);
-            if let Some(xid) = our_xid {
-                x11_window::activate_window(xid);
-            }
-            if let Some(ref xid) = prev_active {
-                x11_window::focus_window(xid);
-            }
-            if let Some(xid) = our_xid {
-                x11_window::raise_window(xid);
-            }
-        });
     }
 
     pub fn show_processing(&self) {
@@ -379,7 +341,6 @@ impl DictationPanel {
         self.status_label.set_text("⏳ Verarbeitung…");
         self.status_label.remove_css_class("status-rec");
         self.status_label.remove_css_class("status-idle");
-        self.status_label.remove_css_class("status-ptt");
         self.status_label.add_css_class("status-proc");
 
         // icon-mode: switch waveform to traveling sine wave in orange.
@@ -447,7 +408,6 @@ impl DictationPanel {
         self.status_label.set_text("○ Bereit");
         self.status_label.remove_css_class("status-proc");
         self.status_label.remove_css_class("status-rec");
-        self.status_label.remove_css_class("status-ptt");
         self.status_label.add_css_class("status-idle");
         self.timer_label.set_text("");
 
@@ -463,14 +423,12 @@ impl DictationPanel {
         if full_text.is_empty() {
             if self.mode.get() == PanelMode::Icon {
                 let panel_window = self.window.clone();
-                let win_state = Rc::clone(&self.win_state);
                 let phase = Rc::clone(&self.pill_phase);
                 let dot = self.pill_dot.clone();
                 glib::timeout_add_local_once(remaining, move || {
                     phase.set(PillPhase::Recording);
                     dot.remove_css_class("pill-dot-proc");
                     dot.remove_css_class("pill-dot-done");
-                    save_window_position(&panel_window, &win_state);
                     panel_window.set_visible(false);
                 });
             }
@@ -488,38 +446,38 @@ impl DictationPanel {
             lbl.set_text("");
         });
 
-        if let Some(display) = gtk4::gdk::Display::default() {
-            let clipboard = display.clipboard();
-            if auto_paste {
-                // Save the user's existing clipboard contents, paste the
-                // transcript via Ctrl+V, then restore the original after the
-                // paste has landed — so dictating doesn't clobber whatever
-                // the user had on their clipboard before.
-                //
-                // Only text contents can be preserved this way; if the
-                // clipboard held something else (image, files, etc.) we
-                // fall back to clearing it after paste.
-                let target = self.prev_active_xid.borrow().clone();
-                let full_owned = full_text.to_string();
-                let cb_for_callback = clipboard.clone();
-                clipboard.read_text_async(None::<&gio::Cancellable>, move |result| {
-                    let prev: Option<String> = result.ok().flatten().map(|s| s.to_string());
-                    cb_for_callback.set_text(&full_owned);
-                    schedule_auto_paste(target, remaining);
-                    // Wait long enough for the simulated Ctrl+V (fired
-                    // `remaining + 120 ms` after we entered finish) to have
-                    // been consumed by the target window before swapping the
-                    // clipboard back.
-                    let cb_restore = cb_for_callback.clone();
-                    let restore_after = remaining + std::time::Duration::from_millis(800);
-                    glib::timeout_add_local_once(restore_after, move || match prev {
-                        Some(t) => cb_restore.set_text(&t),
-                        None => cb_restore.set_text(""),
-                    });
-                });
-            } else {
-                clipboard.set_text(full_text);
+        // Clipboard handling goes through wl-copy rather than GTK: a Wayland
+        // client may only set the selection while it holds focus, and this
+        // panel deliberately never does (see layer_window.rs). wl-copy uses
+        // wlr-data-control, which has no such requirement.
+        if auto_paste {
+            // Save the user's existing clipboard contents, paste the
+            // transcript, then restore the original once the paste has
+            // landed — so dictating doesn't clobber what the user had.
+            //
+            // Only text can be preserved this way; anything else (image,
+            // files) is cleared afterwards instead.
+            let prev = paste::clipboard_get();
+            if !set_clipboard(full_text) {
+                eprintln!("[clipboard] could not set contents — is wl-clipboard installed?");
             }
+
+            // Give the compositor a moment to hand over selection ownership
+            // before the paste keystroke asks for it back.
+            let handover = remaining + std::time::Duration::from_millis(150);
+            schedule_auto_paste(Rc::clone(&self.virtual_kb), handover);
+
+            let restore_after = handover + std::time::Duration::from_millis(800);
+            glib::timeout_add_local_once(restore_after, move || match prev {
+                Some(t) => {
+                    paste::clipboard_set(&t);
+                }
+                None => {
+                    paste::clipboard_clear();
+                }
+            });
+        } else if !set_clipboard(full_text) {
+            eprintln!("[clipboard] could not set contents — is wl-clipboard installed?");
         }
 
         // icon-mode: hold processing animation for min duration, then play
@@ -531,14 +489,13 @@ impl DictationPanel {
             let hist = Rc::clone(&self.level_history);
             let area = self.pill_waveform.clone();
             let panel_window = self.window.clone();
-            let win_state = Rc::clone(&self.win_state);
             glib::timeout_add_local_once(remaining, move || {
                 // Stop the processing animation timer.
                 phase.set(PillPhase::Done);
                 dot.remove_css_class("pill-dot-proc");
                 dot.add_css_class("pill-dot-done");
                 timer_lbl.set_text("");
-                start_done_animation(hist, area, phase, dot, panel_window, win_state);
+                start_done_animation(hist, area, phase, dot, panel_window);
             });
         }
 
@@ -562,7 +519,6 @@ impl DictationPanel {
     }
 
     pub fn hide(&self) {
-        save_window_position(&self.window, &self.win_state);
         self.window.set_visible(false);
     }
 }
@@ -582,7 +538,6 @@ fn start_done_animation(
     phase: Rc<Cell<PillPhase>>,
     dot: Label,
     win: ApplicationWindow,
-    win_state: Rc<RefCell<WindowState>>,
 ) {
     let start = std::time::Instant::now();
     let sweep_dur = 0.55_f32;
@@ -595,7 +550,6 @@ fn start_done_animation(
         }
         let t = start.elapsed().as_secs_f32();
         if t >= total_dur {
-            save_window_position(&win, &win_state);
             win.set_visible(false);
             dot.remove_css_class("pill-dot-done");
             phase.set(PillPhase::Recording);
@@ -635,148 +589,50 @@ fn start_done_animation(
 #[derive(Clone, Copy, PartialEq)]
 enum PillPhase {
     Recording,
-    RecordingPtt,
     Processing,
     Done,
 }
 
-fn begin_move_from_gesture(win: &ApplicationWindow, gesture: &gtk4::GestureClick, x: f64, y: f64) {
-    if let Some(event) = gesture.last_event(None) {
-        if let Some(surface) = win.surface() {
-            use gtk4::gdk::prelude::ToplevelExt;
-            if let Ok(toplevel) = surface.downcast::<gtk4::gdk::Toplevel>() {
-                if let Some(device) = event.device() {
-                    toplevel.begin_move(&device, 1, x, y, event.time());
-                }
-            }
-        }
+/// Puts text on the clipboard, preferring wl-copy and falling back to GTK.
+/// The GTK path only works while the app happens to hold focus, but it beats
+/// silently dropping the transcript when wl-clipboard isn't installed.
+fn set_clipboard(text: &str) -> bool {
+    if paste::clipboard_set(text) {
+        return true;
     }
+    if let Some(display) = gtk4::gdk::Display::default() {
+        display.clipboard().set_text(text);
+        return true;
+    }
+    false
 }
 
-/// Place the window directly next to the mouse cursor: to the right by
-/// default, flipping to the left if the right side would overflow the
-/// monitor edge. Y is centered on the cursor and clamped into the monitor.
-fn position_next_to_cursor(window: &ApplicationWindow) {
-    let Some((cx, cy)) = x11_window::cursor_position() else { return };
-    let Some(mon) = x11_window::monitor_containing(cx, cy) else { return };
-    let Some(xid) = x11_window::window_xid(window) else { return };
-
-    let (mon_x, mon_y, mon_w, mon_h) = x11_window::monitor_geometry_physical(&mon);
-    let scale = window.scale_factor().max(1);
-    let (default_w, default_h) = window.default_size();
-    let logical_w = if window.width() > 10 {
-        window.width()
-    } else if default_w > 0 {
-        default_w
-    } else {
-        WIN_W
-    };
-    let logical_h = if window.height() > 10 {
-        window.height()
-    } else if default_h > 0 {
-        default_h
-    } else {
-        WIN_H
-    };
-    let win_w = logical_w * scale;
-    let win_h = logical_h * scale;
-    let margin = 16 * scale;
-
-    let right_x = cx + margin;
-    let x = if right_x + win_w <= mon_x + mon_w {
-        right_x
-    } else {
-        (cx - margin - win_w).max(mon_x)
-    };
-    let y = (cy - win_h / 2)
-        .max(mon_y)
-        .min(mon_y + mon_h - win_h);
-
-    x11_window::move_window(xid, x, y);
-}
-
-fn save_window_position(window: &ApplicationWindow, state: &Rc<RefCell<WindowState>>) {
-    let Some(xid) = x11_window::window_xid(window) else { return };
-    let Some((x, y, w, h)) = x11_window::window_geometry(xid) else { return };
-    let center = (x + w / 2, y + h / 2);
-    let Some(mon) = x11_window::monitor_containing(center.0, center.1) else { return };
-    let mut st = state.borrow_mut();
-    st.set(monitor_key(&mon), (x, y));
-    st.save();
-}
-
-/// xdotool prints window IDs as decimal; X11 windows IDs sometimes appear as
-/// hex elsewhere, so try both before giving up.
-fn parse_xid(s: &str) -> Option<u64> {
-    s.parse::<u64>()
-        .ok()
-        .or_else(|| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
-}
-
-/// After processing is visibly done, refocus the previously-active window and
-/// simulate Ctrl+V there. Best-effort: silently does nothing if xdotool is
-/// missing or the target window is gone.
-fn schedule_auto_paste(target_xid: Option<String>, after: std::time::Duration) {
+/// After processing is visibly done, press the paste shortcut in whatever
+/// window currently has focus. Best-effort: does nothing when the virtual
+/// keyboard could not be opened.
+///
+/// There is no refocusing step any more — the panel is a layer surface with
+/// `keyboard-interactivity=none`, so the target window never lost focus in
+/// the first place.
+fn schedule_auto_paste(
+    kb: Rc<RefCell<Option<VirtualKeyboard>>>,
+    after: std::time::Duration,
+) {
     // Wait until at least the min-processing window has elapsed so the user
-    // sees the "Verarbeitung" indicator finish, then add a small focus-handoff
-    // delay before the paste itself.
+    // sees the "Verarbeitung" indicator finish before the text appears.
     glib::timeout_add_local_once(after, move || {
-        let key = match target_xid.as_deref().and_then(parse_xid) {
-            Some(xid) => {
-                x11_window::activate_window(xid);
-                paste_key_for(xid)
-            }
-            None => "ctrl+v",
+        let shift = paste::focused_app_id()
+            .map(|id| paste::is_terminal(&id))
+            .unwrap_or(false);
+        let mut slot = kb.borrow_mut();
+        let Some(kb) = slot.as_mut() else {
+            eprintln!("[auto-paste] no virtual keyboard — text is in the clipboard");
+            return;
         };
-        glib::timeout_add_local_once(std::time::Duration::from_millis(120), move || {
-            if let Err(e) = std::process::Command::new("xdotool")
-                .args(["key", key])
-                .spawn()
-            {
-                eprintln!("[auto-paste] xdotool: {e} — install xdotool for auto-paste");
-            }
-        });
+        if let Err(e) = kb.paste(shift) {
+            eprintln!("[auto-paste] {e}");
+        }
     });
-}
-
-/// Pick the right paste shortcut for the target window: terminals use
-/// Ctrl+Shift+V because their Ctrl+V is bound to the shell's SIGQUIT / line
-/// kill / nothing; everything else gets the standard Ctrl+V.
-fn paste_key_for(xid: u64) -> &'static str {
-    match x11_window::window_class(xid) {
-        Some(c) if is_terminal_class(&c) => "ctrl+shift+v",
-        _ => "ctrl+v",
-    }
-}
-
-fn is_terminal_class(class: &str) -> bool {
-    let lc = class.to_lowercase();
-    [
-        "gnome-terminal",
-        "konsole",
-        "xterm",
-        "alacritty",
-        "kitty",
-        "urxvt",
-        "rxvt",
-        "terminator",
-        "tilix",
-        "foot",
-        "wezterm",
-        "guake",
-        "yakuake",
-        "termite",
-        "xfce4-terminal",
-        "mate-terminal",
-        "lxterminal",
-        "deepin-terminal",
-        "qterminal",
-        "blackbox",
-        "ptyxis",
-        "ghostty",
-    ]
-    .iter()
-    .any(|t| lc.contains(t))
 }
 
 pub(crate) fn space_join(existing: &str, seg: &str) -> String {
@@ -955,7 +811,6 @@ fn build_waveform_area(
         let center_y = h as f64 / 2.0;
         match phase.get() {
             PillPhase::Recording => cr.set_source_rgba(1.0, 0.32, 0.32, 0.95),
-            PillPhase::RecordingPtt => cr.set_source_rgba(0.788, 0.235, 1.0, 0.95),
             PillPhase::Processing => cr.set_source_rgba(1.0, 0.68, 0.18, 0.95),
             PillPhase::Done => cr.set_source_rgba(0.15, 0.75, 0.40, 0.95),
         }
@@ -1067,60 +922,10 @@ fn wire_kebab_actions(
     mode_action
 }
 
-fn wire_close_request(window: &ApplicationWindow, state: Rc<RefCell<WindowState>>) {
+fn wire_close_request(window: &ApplicationWindow) {
     window.connect_close_request(move |win| {
-        save_window_position(win, &state);
         win.set_visible(false);
         glib::Propagation::Stop
     });
 }
 
-/// Attaches drag-to-move gestures: clicking the window-mode header (except
-/// on the kebab button) or anywhere on the pill body begins a window move.
-fn wire_drag_gestures(
-    window: &ApplicationWindow,
-    header_box: &GtkBox,
-    menu_btn: &MenuButton,
-    pill_layout: &GtkBox,
-) {
-    let win = window.clone();
-    let header = header_box.clone();
-    let menu_btn_for_drag = menu_btn.clone();
-    let drag = gtk4::GestureClick::new();
-    drag.set_button(1);
-    drag.connect_pressed(move |gesture, _n, x, y| {
-        if click_landed_on(&header, &menu_btn_for_drag, x, y) {
-            return;
-        }
-        begin_move_from_gesture(&win, gesture, x, y);
-    });
-    header_box.add_controller(drag);
-
-    let win = window.clone();
-    let drag = gtk4::GestureClick::new();
-    drag.set_button(1);
-    drag.connect_pressed(move |gesture, _n, x, y| {
-        begin_move_from_gesture(&win, gesture, x, y);
-    });
-    pill_layout.add_controller(drag);
-}
-
-/// True when a click at (x, y) on `header` lands on `target` or one of its
-/// descendants. Used to keep the header-drag gesture from swallowing clicks
-/// on the kebab menu button.
-fn click_landed_on(header: &GtkBox, target: &MenuButton, x: f64, y: f64) -> bool {
-    let Some(picked) = header.pick(x, y, gtk4::PickFlags::DEFAULT) else { return false };
-    let mut w = Some(picked);
-    while let Some(cur) = w {
-        if cur.eq(target) {
-            return true;
-        }
-        w = cur.parent();
-        if let Some(ref p) = w {
-            if p.eq(header) {
-                return false;
-            }
-        }
-    }
-    false
-}
