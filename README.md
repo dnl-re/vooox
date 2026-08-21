@@ -41,40 +41,79 @@ Modelle: `~/.cache/huggingface/hub/`
 
 ## Installation
 
-### AppImage (empfohlen)
+### Arch Linux (empfohlen)
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+Installiert nach `/usr/bin/vooox`, den Sidecar nach `/usr/share/vooox/whisper_server/`.
+Der Pfad ist über Versionen hinweg stabil — Tastenkürzel und Autostart zeigen dorthin
+und müssen bei einem Update nicht angefasst werden. Ein Upgrade ist erneut
+`makepkg -si`; `sudo pacman -R vooox` entfernt alles wieder.
+
+Die Paketversion enthält den Git-Stand (`0.1.0.r72.9881ba2`), `pacman -Qi vooox` zeigt
+also, welcher Commit installiert ist. Beim Bauen laufen die Unit-Tests mit.
+
+Nicht im Paket enthalten sind faster-whisper und die CUDA-Wheels: die installiert der
+Setup-Wizard beim ersten Start in ein User-venv unter `~/.local/share/vooox/venv`.
+Deshalb ist das Paket ~2 MB groß und für CPU- und GPU-Nutzer identisch.
+
+### AppImage
 
 ```bash
 chmod +x vooox-x86_64.AppImage
 ./vooox-x86_64.AppImage
 ```
 
-Beim ersten Start führt der Wizard durch System-Check, venv-Setup (~600 MB), optionale GPU-Installation und Modell-Auswahl.
+### Aus Source bauen
+
+```bash
+cargo build --release
+./target/release/vooox
+```
+
+Build-Abhängigkeiten auf Arch: `gtk4`, `gtk4-layer-shell`, `alsa-lib`, `pkg-config`,
+`cargo`. Ohne Installation findet das Binary den Sidecar relativ zum
+Arbeitsverzeichnis — starte es also aus dem Repo-Wurzelverzeichnis, oder setze
+`$VOOOX_SERVER` auf den Pfad von `server.py`.
+
+Beim ersten Start führt der Wizard durch System-Check, venv-Setup (~600 MB), optionale
+GPU-Installation und Modell-Auswahl.
 
 ### Tastenkürzel einrichten
 
-Unter Wayland vergibt der Compositor die Tastenkürzel. Für niri in `~/.config/niri/config.kdl`:
+Unter Wayland vergibt der Compositor die Tastenkürzel, nicht die Anwendung. Für niri in
+`~/.config/niri/config.kdl` (oder der eingebundenen Keybind-Datei):
 
 ```kdl
 binds {
-    Mod+Shift+Space { spawn "vooox" "--toggle"; }
+    Ctrl+Shift+Space repeat=false { spawn "vooox" "--toggle"; }
 }
 ```
 
-Den Block gibt es auch zum Kopieren in den Einstellungen unter „Tastenkürzel".
+`repeat=false` ist wichtig: niri wiederholt Binds beim Halten, sonst würde ein längerer
+Druck die Aufnahme mehrfach starten und stoppen.
+
+Den Block gibt es auch zum Kopieren in den Einstellungen unter „Tastenkürzel". Läuft
+noch keine Instanz, startet der erste Druck vooox regulär.
+
+### Autostart
+
+Zwei Wege, beide unabhängig von der installierten Version — aber nimm nur einen, sonst
+startet vooox doppelt:
+
+- Haken in Einstellungen → Allgemein. Schreibt `~/.config/autostart/vooox.desktop`.
+  Setzt eine aktive `xdg-desktop-autostart.target` in der Session voraus.
+- Oder direkt in der niri-Konfiguration: `spawn-at-startup "vooox"`.
 
 > **Hinweis:** Entwickelt und getestet unter **niri**. Vorausgesetzt werden `wlr-layer-shell`
 > (für das Overlay), `wl-clipboard` (für die Zwischenablage — ein Wayland-Client darf die
 > Selection sonst nur mit Fokus setzen, und das Overlay nimmt bewusst keinen) und
-> Schreibrecht auf `/dev/uinput` (für Auto-Paste; systemd vergibt es beim Login per ACL). Andere wlroots-Compositoren sollten funktionieren, sind aber
-> ungetestet; unter GNOME/KDE fehlt Layer-Shell. X11 wird nicht mehr unterstützt.
-
-### Aus Source bauen
-
-```bash
-sudo apt install libgtk-4-dev libayatana-appindicator3-dev pkg-config
-cargo build --release
-./target/release/vooox
-```
+> Schreibrecht auf `/dev/uinput` (für Auto-Paste; systemd vergibt es beim Login per ACL).
+> Andere wlroots-Compositoren sollten funktionieren, sind aber ungetestet; unter
+> GNOME/KDE fehlt Layer-Shell. X11 wird nicht mehr unterstützt.
 
 ## Modelle
 
@@ -84,19 +123,27 @@ cargo build --release
 | `base`    | 145 MB  | CPU |
 | `small`   | 480 MB  | CPU (Default) |
 | `medium`  | 1.5 GB  | GPU |
+| `large-v2`| 3 GB    | GPU |
 | `large-v3`| 3 GB    | GPU, beste Qualität |
 
 ## GPU-Beschleunigung (optional)
 
 Erkennt automatisch NVIDIA-GPUs mit Treiber ≥ 525. Installiert dann `nvidia-cublas-cu12` und `nvidia-cudnn-cu12` in das vooox-eigene venv — kein systemweiter CUDA-Toolkit-Install nötig. Umschaltbar über Settings → Whisper.
 
+Der Sidecar lädt diese Bibliotheken beim Start selbst per `RTLD_GLOBAL` nach: CTranslate2
+sucht sie über `dlopen` nach Soname, die pip-Wheels legen sie aber unter
+`site-packages/nvidia/*/lib` ab — ein Pfad, den der Dynamic Linker nicht kennt.
+
 ## Tests
 
 ```bash
-cargo test --bin vooox                                            # Rust-Unittests
+cargo test --bin vooox                                            # 26 Rust-Unittests
 python3 -m pytest whisper_server/tests/test_server.py -q          # Sidecar-Tests
 ./target/debug/vooox --test-pipeline tests/fixtures/hello_de.wav  # Headless-E2E
 ```
+
+Der Headless-Test braucht weder Wayland noch ein Display; das Modell wählt er über
+`$VOOOX_MODEL` (Default `small`).
 
 ## AppImage bauen
 

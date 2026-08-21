@@ -202,7 +202,10 @@ Schreibrecht auf `/dev/uinput` (für Auto-Paste) und ein Angebot, den passenden
 `bind`-Block für `~/.config/niri/config.kdl` in die Zwischenablage zu legen.
 
 **FR-22 — Autostart.** Schreibt bzw. entfernt `~/.config/autostart/vooox.desktop`,
-mit `$APPIMAGE`-Pfad wenn als AppImage ausgeführt.
+mit `$APPIMAGE`-Pfad wenn als AppImage ausgeführt, sonst mit dem Pfad des laufenden
+Binaries. Bei Paketinstallation ist das `/usr/bin/vooox` und damit versionsstabil.
+Setzt eine aktive `xdg-desktop-autostart.target` voraus (unter niri gegeben);
+alternativ `spawn-at-startup "vooox"` in der Compositor-Konfiguration.
 
 **FR-23 — Headless-Testpfad.** `--test-pipeline <file.wav>` transkribiert ohne GUI und
 gibt Segmente auf stdout aus. Muss ohne jede Wayland- oder Portal-Abhängigkeit laufen
@@ -242,8 +245,12 @@ GTK-Abhängigkeiten und in `cargo test --bin vooox` abgedeckt. Aktueller Stand:
 24 Rust- + 7 Python-Tests. Die entfallenden xdotool-Parser-Tests (5) werden nicht
 ersetzt, weil der Code entfällt.
 
-**NFR-8 — Paketierung.** AppImage bleibt das Auslieferungsformat; GTK4 und Python
-kommen vom System, die venv wird beim ersten Start im User-Verzeichnis angelegt.
+**NFR-8 — Paketierung.** Auf Arch ist `packaging/arch/PKGBUILD` der primäre Weg
+(`makepkg -si` → `/usr/bin/vooox`, Sidecar nach `/usr/share/vooox/whisper_server/`);
+AppImage bleibt als distributionsunabhängige Alternative bestehen. GTK4 und Python
+kommen in beiden Fällen vom System, die venv wird beim ersten Start im
+User-Verzeichnis angelegt. Der Installationspfad muss über Versionen stabil sein, damit
+Compositor-Keybind und Autostart ein Upgrade unbeschadet überstehen.
 Neue Laufzeitabhängigkeiten: `gtk4-layer-shell` und `wl-clipboard` (beide auf CachyOS im
 Repo). Keine Portal-Abhängigkeit, kein `ydotool`, kein `xdotool`.
 
@@ -297,5 +304,31 @@ Entschieden:
 - Einfügekürzel: weiter pro Zielanwendung, `app_id` kommt aus der niri-IPC.
 
 - Panel-Anchor: unten mittig, 48 px Abstand, fest verdrahtet — nicht konfigurierbar.
+- Auslieferung: Arch-Paket über `packaging/arch/PKGBUILD`, Installationspfad
+  `/usr/bin/vooox`.
 
 Keine offenen Punkte mehr.
+
+## 7. Umsetzungsstand
+
+Portiert und auf dem Zielsystem verifiziert: Shortcut über niri-`bind`, Layer-Shell-
+Overlay ohne Fokusklau, Auto-Paste über uinput, Zwischenablage über `wlr-data-control`,
+Zielerkennung über die niri-IPC, Paketierung für Arch.
+
+Beim Testen gefunden und mitbehoben — alle drei vorbestehend, keine Folge des Ports:
+
+1. Der WebSocket-Client behandelte jeden Nicht-Text-Frame als Protokollfehler; die
+   Keepalive-Pings während eines langen Modell-Downloads brachen diesen damit ab.
+2. Der Sidecar überlebte ein hartes Beenden der App und hielt mehrere GB VRAM fest —
+   der nächste Start scheiterte dann an CUDA-OOM. Jetzt `PR_SET_PDEATHSIG`.
+3. CTranslate2 fand `libcublas.so.12` nicht, weil die pip-Wheels sie außerhalb des
+   Linker-Suchpfads ablegen. `server.py` lädt sie jetzt vor dem Import vor.
+
+Offen, bewusst nicht angefasst:
+
+- Der Setup-Wizard prüft `/dev/uinput` und `niri`, aber noch nicht `wl-clipboard`.
+- `gpu.rs` meldet die GPU als einsatzbereit, sobald `ctranslate2` ein CUDA-Device
+  zählt. Genau diese Prüfung war grün, während `libcublas` nicht ladbar war — ein
+  echter Mini-Inferenzlauf wäre das belastbarere Signal.
+- Die Python-Sidecar-Tests liefen nicht: `pytest` ist weder im System noch in der venv
+  installiert.

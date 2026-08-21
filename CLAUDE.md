@@ -29,8 +29,18 @@ History: `~/.local/share/vooox/history.jsonl`
 
 ```bash
 cargo build
-./target/debug/vooox
+./target/debug/vooox          # run from the repo root — see sidecar lookup below
 ```
+
+Installed builds come from `packaging/arch/PKGBUILD` (`makepkg -si`), which puts the
+binary at `/usr/bin/vooox` and the sidecar at `/usr/share/vooox/whisper_server/`. The
+stable path is the point: the compositor keybind and the autostart entry reference it
+and survive upgrades.
+
+`sidecar.rs` locates `server.py` in this order: `$VOOOX_SERVER`, `whisper_server/` under
+the cwd (dev), `<exe>/../whisper_server` (AppImage), `<exe>/../share/vooox/…` (prefix
+installs), `/usr/share/vooox/…` (package). Running the dev binary from another directory
+without `$VOOOX_SERVER` therefore fails to start the sidecar.
 
 ## Test commands
 
@@ -65,6 +75,12 @@ This follows whatever input device is set in the system sound settings.
   refocus afterwards.
 - Auto-paste target detection uses `niri msg -j focused-window` (`app_id`), replacing
   the old `xprop WM_CLASS` lookup.
+- The clipboard goes through `wl-copy`/`wl-paste`, not GTK: a Wayland client may only
+  set the selection while focused, so GTK's clipboard silently drops the transcript from
+  an unfocused overlay. There is a 150 ms gap between setting it and pressing paste so
+  the compositor can hand over selection ownership.
+- The sidecar gets `PR_SET_PDEATHSIG` — orphaned sidecars hold GPU memory and make the
+  next start fail with CUDA OOM.
 - The GlobalShortcuts and RemoteDesktop portals do **not** work under niri
   (`xdg-desktop-portal-gnome` needs Mutter interfaces niri doesn't provide). Don't
   reach for them — see `docs/wayland-requirements.md` for the measurements.
