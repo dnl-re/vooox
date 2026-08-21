@@ -1,0 +1,88 @@
+# Maintainer: Daniel Warkentin <daniel@the-unhyped-daily.de>
+#
+# Builds vooox from the working tree this PKGBUILD lives in — whatever is
+# checked out and edited right now gets packaged, no git fetch involved.
+#
+#   cd packaging/arch && makepkg -si
+#
+# Python-side dependencies (faster-whisper, CUDA wheels) are *not* packaged:
+# the in-app setup wizard installs them into a user-local venv under
+# ~/.local/share/vooox/venv, so the same package works for CPU and GPU users
+# and pacman never has to carry multi-gigabyte model dependencies.
+
+pkgname=vooox
+pkgver=0.1.0.r72.9881ba2
+pkgrel=1
+pkgdesc="Local speech-to-text for Wayland — press a shortcut, speak, get text at the cursor"
+arch=('x86_64')
+url="https://github.com/dwarkentin/vooox"
+license=('MIT')
+
+depends=(
+  'gtk4'
+  'gtk4-layer-shell'   # overlay panel; without it the binary won't start
+  'wl-clipboard'       # clipboard without focus (wlr-data-control)
+  'python'             # sidecar interpreter + venv module for the wizard
+  'alsa-lib'           # cpal's backend
+)
+makedepends=('cargo' 'git')
+optdepends=(
+  'niri: compositor this build is developed and tested against'
+  'nvidia-utils: GPU inference (the wizard installs the CUDA wheels itself)'
+  'libnotify: desktop notifications from the AppImage launcher'
+)
+
+source=()
+sha256sums=()
+
+_srcdir() {
+  # packaging/arch -> repository root
+  cd "$startdir/../.." && pwd
+}
+
+pkgver() {
+  local root; root="$(_srcdir)"
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
+    printf '%s.r%s.%s' \
+      "$(awk -F'"' '/^version/ {print $2; exit}' "$root/Cargo.toml")" \
+      "$(git -C "$root" rev-list --count HEAD)" \
+      "$(git -C "$root" rev-parse --short HEAD)"
+  else
+    awk -F'"' '/^version/ {print $2; exit}' "$root/Cargo.toml"
+  fi
+}
+
+build() {
+  cd "$(_srcdir)"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --locked --bin vooox
+}
+
+check() {
+  cd "$(_srcdir)"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo test --locked --bin vooox
+}
+
+package() {
+  local root; root="$(_srcdir)"
+
+  install -Dm755 "$srcdir/target/release/vooox" "$pkgdir/usr/bin/vooox"
+
+  # The sidecar is plain Python source; sidecar.rs finds it relative to the
+  # binary (../share/vooox/...) as well as at this absolute path.
+  install -d "$pkgdir/usr/share/vooox/whisper_server"
+  install -Dm644 "$root/whisper_server/server.py" \
+    "$pkgdir/usr/share/vooox/whisper_server/server.py"
+
+  install -Dm644 "$root/packaging/vooox.desktop" \
+    "$pkgdir/usr/share/applications/vooox.desktop"
+  install -Dm644 "$root/packaging/vooox.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/vooox.svg"
+  install -Dm644 "$root/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$root/README.md" \
+    "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

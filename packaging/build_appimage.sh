@@ -5,7 +5,7 @@
 #
 # Strategy: ship only the Rust binary + sidecar source. Python venv +
 # faster-whisper + model are installed on first launch by the in-app setup
-# wizard. System GTK4 / xdotool / python3 are expected (the wizard checks
+# wizard. System GTK4 / gtk4-layer-shell / python3 are expected (the wizard checks
 # python and prints distro-specific install hints if anything is missing).
 set -euo pipefail
 

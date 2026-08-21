@@ -4,16 +4,15 @@ mod dictation_panel;
 mod gpu;
 mod history;
 mod history_window;
+mod layer_window;
+mod paste;
 mod paths;
 mod settings;
 mod setup_window;
-mod shortcuts;
 mod sidecar;
 mod tray;
 mod whisper_client;
 mod whisper_models;
-mod window_state;
-mod x11_window;
 
 use crate::config::Config;
 use crate::dictation_panel::DictationPanel;
@@ -22,12 +21,19 @@ use crate::tray::AppCommand;
 use crate::whisper_client::WhisperClient;
 use crossbeam_channel::bounded;
 use glib;
+use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type StreamRx = crossbeam_channel::Receiver<Option<String>>;
+
+/// Tests in several modules swap `HOME` / `XDG_*` to point at a tempdir.
+/// Those are process-wide, so every such test has to hold the same lock —
+/// one per module is not enough.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // ── headless test-pipeline mode ───────────────────────────────────────────
 
@@ -70,8 +76,13 @@ fn main() -> glib::ExitCode {
 
     let skip_setup = args.iter().any(|a| a == "--skip-setup");
 
+    // HANDLES_COMMAND_LINE routes every further `vooox …` invocation into this
+    // process over the app's D-Bus name. That is the whole IPC: the niri
+    // keybind runs `vooox --toggle`, the second process forwards it here and
+    // exits. No socket, no PID file, no key listener.
     let app = Application::builder()
         .application_id("de.vooox.app")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
 
     app.connect_activate(move |app| {
@@ -82,6 +93,27 @@ fn main() -> glib::ExitCode {
             build_ui(app);
         }
     });
+
+    let started = Cell::new(false);
+    app.connect_command_line(move |app, cmdline| {
+        let wants_toggle = cmdline
+            .arguments()
+            .iter()
+            .any(|a| a.to_string_lossy() == "--toggle");
+
+        if !started.get() {
+            // First invocation: bring the app up. A `--toggle` that finds no
+            // running instance starts vooox normally rather than doing nothing.
+            started.set(true);
+            app.activate();
+        } else if wants_toggle {
+            app.activate_action("toggle", None);
+        } else {
+            app.activate_action("show-panel", None);
+        }
+        glib::ExitCode::SUCCESS
+    });
+
     app.run()
 }
 
@@ -107,14 +139,7 @@ fn build_ui(app: &Application) {
         }
     };
 
-    let (shortcut_tx, shortcut_rx) = bounded::<shortcuts::ShortcutEvent>(16);
     let (tray_tx, tray_rx) = bounded::<AppCommand>(8);
-
-    let shortcut_str = config.borrow().shortcut.clone();
-    match shortcuts::Shortcut::parse(&shortcut_str) {
-        Ok(sc) => shortcuts::spawn_listener(sc, shortcut_tx),
-        Err(e) => eprintln!("[shortcuts] invalid shortcut '{shortcut_str}': {e}"),
-    }
 
     let tray_handle = tray::spawn_tray(tray_tx.clone(), config.borrow().panel_mode);
 
@@ -149,11 +174,6 @@ fn build_ui(app: &Application) {
 
     let recording = Rc::new(RefCell::new(false));
     let recorder: Rc<RefCell<Option<audio::Recorder>>> = Rc::new(RefCell::new(None));
-    // PTT state: incremented on every Press; the threshold timer captures the
-    // hold-id at scheduling time and only flips the visual if the same hold is
-    // still active when the timer fires.
-    let hold_id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-    let ptt_active: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
     let device_name = config.borrow().microphone.clone();
     let input_device = device_name
@@ -161,96 +181,63 @@ fn build_ui(app: &Application) {
         .and_then(audio::find_device_by_name)
         .or_else(audio::default_input_device);
 
-    {
+    // One toggle step: start recording, or stop it and hand the transcript on.
+    // Triggered by the niri keybind (`vooox --toggle`) and by the tray.
+    let toggle: Rc<dyn Fn()> = {
         let panel = Rc::clone(&panel);
         let recording = Rc::clone(&recording);
         let recorder = Rc::clone(&recorder);
         let history = Rc::clone(&history);
         let config = Rc::clone(&config);
         let tray_handle = tray_handle.clone();
-        let app_clone = app.clone();
+        Rc::new(move || {
+            if *recording.borrow() {
+                panel.arm_auto_paste(config.borrow().auto_paste);
+                stop_recording(
+                    Rc::clone(&recorder),
+                    Rc::clone(&recording),
+                    Rc::clone(&panel),
+                    tray_handle.clone(),
+                    config.borrow().clone(),
+                    Rc::clone(&history),
+                    port,
+                );
+            } else if let Some(ref dev) = input_device {
+                start_recording(
+                    dev,
+                    Rc::clone(&recorder),
+                    Rc::clone(&recording),
+                    Rc::clone(&panel),
+                    tray_handle.clone(),
+                    port,
+                );
+            } else {
+                eprintln!("[audio] no input device — open Settings to configure one");
+            }
+        })
+    };
 
-        let hold_id = Rc::clone(&hold_id);
-        let ptt_active = Rc::clone(&ptt_active);
+    {
+        let toggle_action = gio::SimpleAction::new("toggle", None);
+        let t = Rc::clone(&toggle);
+        toggle_action.connect_activate(move |_, _| t());
+        app.add_action(&toggle_action);
+
+        let show_action = gio::SimpleAction::new("show-panel", None);
+        let panel_for_show = Rc::clone(&panel);
+        show_action.connect_activate(move |_, _| panel_for_show.present());
+        app.add_action(&show_action);
+    }
+
+    {
+        let panel = Rc::clone(&panel);
+        let config = Rc::clone(&config);
+        let history = Rc::clone(&history);
+        let tray_handle = tray_handle.clone();
+        let app_clone = app.clone();
+        let toggle = Rc::clone(&toggle);
 
         glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
-            while let Ok(ev) = shortcut_rx.try_recv() {
-                match ev {
-                    shortcuts::ShortcutEvent::Press => {
-                        // Start a new hold window regardless of toggle/PTT path
-                        let this_hold = hold_id.get().wrapping_add(1);
-                        hold_id.set(this_hold);
-                        ptt_active.set(false);
-
-                        if *recording.borrow() {
-                            // second press = toggle stop
-                            panel.arm_auto_paste(config.borrow().auto_paste_toggle);
-                            stop_recording(
-                                Rc::clone(&recorder),
-                                Rc::clone(&recording),
-                                Rc::clone(&panel),
-                                tray_handle.clone(),
-                                config.borrow().clone(),
-                                Rc::clone(&history),
-                                port,
-                            );
-                        } else if let Some(ref dev) = input_device {
-                            start_recording(
-                                dev,
-                                Rc::clone(&recorder),
-                                Rc::clone(&recording),
-                                Rc::clone(&panel),
-                                tray_handle.clone(),
-                                port,
-                            );
-                            // Schedule PTT-threshold visual switch if enabled.
-                            let cfg_snap = config.borrow().clone();
-                            if cfg_snap.push_to_talk_enabled {
-                                let threshold = std::time::Duration::from_millis(
-                                    cfg_snap.push_to_talk_threshold_ms as u64,
-                                );
-                                let hold_at_schedule = this_hold;
-                                let hold_id = Rc::clone(&hold_id);
-                                let ptt_active = Rc::clone(&ptt_active);
-                                let recording = Rc::clone(&recording);
-                                let panel = Rc::clone(&panel);
-                                glib::timeout_add_local_once(threshold, move || {
-                                    if hold_id.get() == hold_at_schedule
-                                        && *recording.borrow()
-                                    {
-                                        ptt_active.set(true);
-                                        panel.set_ptt_active(true);
-                                    }
-                                });
-                            }
-                        } else {
-                            eprintln!(
-                                "[audio] no input device — open Settings to configure one"
-                            );
-                        }
-                    }
-                    shortcuts::ShortcutEvent::Release => {
-                        // Invalidate any pending threshold timer for this hold
-                        hold_id.set(hold_id.get().wrapping_add(1));
-                        if ptt_active.get() && *recording.borrow() {
-                            ptt_active.set(false);
-                            panel.set_ptt_active(false);
-                            panel.arm_auto_paste(config.borrow().auto_paste_ptt);
-                            stop_recording(
-                                Rc::clone(&recorder),
-                                Rc::clone(&recording),
-                                Rc::clone(&panel),
-                                tray_handle.clone(),
-                                config.borrow().clone(),
-                                Rc::clone(&history),
-                                port,
-                            );
-                        }
-                        ptt_active.set(false);
-                    }
-                }
-            }
-
             while let Ok(cmd) = tray_rx.try_recv() {
                 match cmd {
                     AppCommand::OpenSettings => {
@@ -265,6 +252,9 @@ fn build_ui(app: &Application) {
                     }
                     AppCommand::HidePanel => {
                         panel.hide();
+                    }
+                    AppCommand::Toggle => {
+                        toggle();
                     }
                     AppCommand::SetPanelMode(m) => {
                         {
@@ -315,6 +305,9 @@ fn build_ui(app: &Application) {
     app.connect_shutdown(move |_| {
         unsafe { libc::kill(pid, libc::SIGTERM) };
     });
+
+    // A hard kill never reaches connect_shutdown; PR_SET_PDEATHSIG in
+    // sidecar.rs covers that case at the kernel level.
 }
 
 // ── recording state machine ───────────────────────────────────────────────
@@ -517,8 +510,4 @@ fn show_error_dialog(app: &Application, msg: &str) {
     lbl.set_margin_end(16);
     win.set_child(Some(&lbl));
     win.present();
-    let w = win.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-        x11_window::center_window_on_cursor_monitor(&w);
-    });
 }

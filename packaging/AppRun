@@ -20,19 +20,19 @@ if [ -n "$missing" ]; then
     distro_id="$(. /etc/os-release 2>/dev/null && echo "${ID:-unknown}")"
     case "$distro_id" in
         debian|ubuntu|linuxmint|pop|elementary)
-            hint="sudo apt install libgtk-4-1 libadwaita-1-0 xdotool"
+            hint="sudo apt install libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 wl-clipboard"
             ;;
         fedora|rhel|centos|rocky|almalinux)
-            hint="sudo dnf install gtk4 libadwaita xdotool"
+            hint="sudo dnf install gtk4 libadwaita gtk4-layer-shell wl-clipboard"
             ;;
         arch|manjaro|endeavouros)
-            hint="sudo pacman -S gtk4 libadwaita xdotool"
+            hint="sudo pacman -S gtk4 libadwaita gtk4-layer-shell wl-clipboard"
             ;;
         opensuse*|sles)
-            hint="sudo zypper install libgtk-4-1 libadwaita-1-0 xdotool"
+            hint="sudo zypper install libgtk-4-1 libadwaita-1-0 gtk4-layer-shell wl-clipboard"
             ;;
         *)
-            hint="Installiere GTK4 und xdotool über deinen Paketmanager."
+            hint="Installiere GTK4, gtk4-layer-shell und wl-clipboard über deinen Paketmanager."
             ;;
     esac
 

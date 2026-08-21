@@ -50,10 +50,6 @@ pub fn show<F: Fn() + 'static>(app: &Application, on_done: F) {
     window.set_child(Some(&vbox));
 
     window.present();
-    let w = window.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(50), move || {
-        crate::x11_window::center_window_on_cursor_monitor(&w);
-    });
 
     // If venv already exists when entering the wizard (e.g. partial setup,
     // missing marker file only), skip ahead to the model page so we don't make
@@ -79,13 +75,13 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
     // Three status rows, each with its own colored icon so wrapping never
     // separates the icon from the text body.
     let python_row = StatusRow::new();
-    let xdotool_row = StatusRow::new();
-    let ydotool_row = StatusRow::new();
+    let uinput_row = StatusRow::new();
+    let niri_row = StatusRow::new();
 
     let list = GtkBox::new(Orientation::Vertical, 8);
     list.append(&python_row.widget);
-    list.append(&xdotool_row.widget);
-    list.append(&ydotool_row.widget);
+    list.append(&uinput_row.widget);
+    list.append(&niri_row.widget);
 
     let instructions = Label::new(None);
     instructions.set_xalign(0.0);
@@ -114,8 +110,8 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
 
     let run_check = {
         let python_row = python_row.clone();
-        let xdotool_row = xdotool_row.clone();
-        let ydotool_row = ydotool_row.clone();
+        let uinput_row = uinput_row.clone();
+        let niri_row = niri_row.clone();
         let instructions = instructions.clone();
         let next_btn = next_btn.clone();
         move || {
@@ -133,27 +129,32 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
                     false
                 }
             };
-            // optional CLI tools: warning / info only, doesn't block setup
-            if which("xdotool") {
-                xdotool_row.set(
+            // Optional capabilities: warning / info only, never blocks setup.
+            if uinput_writable() {
+                uinput_row.set(
                     Status::Ok,
-                    "<tt>xdotool</tt> gefunden — Auto-Paste &amp; Fenster-Positionierung verfügbar.",
+                    "<tt>/dev/uinput</tt> beschreibbar — automatisches Einfügen verfügbar.",
                 );
             } else {
-                xdotool_row.set(
+                uinput_row.set(
                     Status::Warn,
-                    "<tt>xdotool</tt> nicht gefunden — Auto-Paste &amp; Fenster-Positionierung deaktiviert.",
+                    "<tt>/dev/uinput</tt> nicht beschreibbar — Transkripte landen nur in der \
+                     Zwischenablage. Meist behebt ein erneutes Anmelden das (systemd setzt \
+                     die ACL beim Login).",
                 );
             }
-            if which("ydotool") {
-                ydotool_row.set(
+            if which("niri") {
+                niri_row.set(
                     Status::Ok,
-                    "<tt>ydotool</tt> gefunden — Text-Injection unter Wayland möglich.",
+                    "<tt>niri</tt> gefunden — Tastenkürzel wird in <tt>~/.config/niri/config.kdl</tt> \
+                     gebunden; den Block dafür findest du in den Einstellungen.",
                 );
             } else {
-                ydotool_row.set(
+                niri_row.set(
                     Status::Info,
-                    "<tt>ydotool</tt> nicht gefunden — nur relevant für native Wayland-Apps.",
+                    "<tt>niri</tt> nicht gefunden — vooox lässt sich weiterhin über das \
+                     Tray-Menü bedienen; ein globales Tastenkürzel musst du in deinem \
+                     Compositor selbst auf <tt>vooox --toggle</tt> legen.",
                 );
             }
 
@@ -303,6 +304,16 @@ fn parse_major_minor(s: &str) -> Option<(u32, u32)> {
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
     Some((major, minor))
+}
+
+/// Auto-paste writes to /dev/uinput. systemd's uaccess ACL normally grants
+/// the logged-in user access; if it doesn't, we want to say so before the
+/// user wonders why nothing gets pasted.
+fn uinput_writable() -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/uinput")
+        .is_ok()
 }
 
 fn install_instructions_markup() -> String {
@@ -973,13 +984,12 @@ fn show_ready_page(window: &ApplicationWindow, on_done: Rc<dyn Fn()>) {
     let page = page_box();
     let title = heading("✓ Einrichtung abgeschlossen");
     let info = Label::new(None);
-    info.set_markup(&format!(
+    info.set_markup(
         "vooox ist einsatzbereit. Klicke auf \"App starten\", um das Hauptfenster \
-         zu öffnen.\n\nDer globale Shortcut ist standardmäßig <tt>{}</tt> — kurz drücken \
-         startet/stoppt die Aufnahme, lange halten aktiviert Push-to-Talk. \
-         Du kannst ihn in den Einstellungen ändern.",
-        crate::config::Config::default().shortcut,
-    ));
+         zu öffnen.\n\nDas Tastenkürzel vergibt niri, nicht vooox. Den passenden \
+         <tt>binds</tt>-Block findest du in den Einstellungen unter \"Tastenkürzel\" \
+         — von dort kopierst du ihn in <tt>~/.config/niri/config.kdl</tt>.",
+    );
     info.set_xalign(0.0);
     info.set_wrap(true);
 

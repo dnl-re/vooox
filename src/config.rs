@@ -5,33 +5,18 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
-    pub shortcut: String,
     pub microphone: Option<String>,
     pub model: String,
     pub language: String,
     pub autostart: bool,
     #[serde(default)]
     pub panel_mode: PanelMode,
-    #[serde(default = "default_ptt_enabled")]
-    pub push_to_talk_enabled: bool,
-    #[serde(default = "default_ptt_threshold_ms")]
-    pub push_to_talk_threshold_ms: u32,
     #[serde(default)]
-    pub auto_paste_toggle: bool,
-    #[serde(default)]
-    pub auto_paste_ptt: bool,
+    pub auto_paste: bool,
     #[serde(default)]
     pub setup_completed: bool,
     #[serde(default)]
     pub force_cpu: bool,
-}
-
-fn default_ptt_enabled() -> bool {
-    true
-}
-
-fn default_ptt_threshold_ms() -> u32 {
-    500
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,16 +52,12 @@ impl PanelMode {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            shortcut: "ctrl+shift+space".into(),
             microphone: Some("pulse".into()),
             model: "small".into(),
             language: "de".into(),
             autostart: false,
             panel_mode: PanelMode::Window,
-            push_to_talk_enabled: true,
-            push_to_talk_threshold_ms: 500,
-            auto_paste_toggle: false,
-            auto_paste_ptt: false,
+            auto_paste: false,
             setup_completed: false,
             force_cpu: false,
         }
@@ -158,10 +139,7 @@ impl Config {
 mod tests {
     use super::*;
     use std::env;
-    use std::sync::Mutex;
-
-    // serialize tests that mutate XDG_CONFIG_HOME env var
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    use crate::ENV_LOCK;
 
     fn with_temp_config<F: FnOnce()>(f: F) {
         let _lock = ENV_LOCK.lock().unwrap();
@@ -180,7 +158,6 @@ mod tests {
             let cfg = Config::default();
             cfg.save().unwrap();
             let loaded = Config::load();
-            assert_eq!(loaded.shortcut, cfg.shortcut);
             assert_eq!(loaded.model, cfg.model);
             assert_eq!(loaded.language, cfg.language);
         });
@@ -190,7 +167,7 @@ mod tests {
     fn load_missing_returns_default() {
         with_temp_config(|| {
             let cfg = Config::load();
-            assert_eq!(cfg.shortcut, Config::default().shortcut);
+            assert_eq!(cfg.model, Config::default().model);
         });
     }
 

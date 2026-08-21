@@ -147,13 +147,22 @@ async fn recv_msg<S>(ws: &mut S) -> Result<ServerMsg, String>
 where
     S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
 {
-    match ws.next().await {
-        Some(Ok(Message::Text(text))) => {
-            serde_json::from_str(&text).map_err(|e| format!("parse server msg: {e}\nraw: {text}"))
+    // Long operations — a large-v3 download can run for half an hour — keep the
+    // socket alive with ping/pong. tungstenite answers pings itself, but the
+    // frames still surface here, so skip anything that isn't a payload message
+    // instead of treating it as a protocol error.
+    loop {
+        match ws.next().await {
+            Some(Ok(Message::Text(text))) => {
+                return serde_json::from_str(&text)
+                    .map_err(|e| format!("parse server msg: {e}\nraw: {text}"));
+            }
+            Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => continue,
+            Some(Ok(Message::Close(_))) => return Err("connection closed".into()),
+            Some(Ok(other)) => return Err(format!("unexpected ws frame: {other:?}")),
+            Some(Err(e)) => return Err(format!("ws recv: {e}")),
+            None => return Err("connection closed".into()),
         }
-        Some(Ok(other)) => Err(format!("unexpected ws frame: {other:?}")),
-        Some(Err(e)) => Err(format!("ws recv: {e}")),
-        None => Err("connection closed".into()),
     }
 }
 

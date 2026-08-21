@@ -5,6 +5,7 @@ use ksni::{menu, MenuItem, Tray};
 
 #[derive(Clone)]
 pub enum AppCommand {
+    Toggle,
     OpenSettings,
     ShowPanel,
     OpenHistory,
@@ -44,6 +45,18 @@ impl Tray for VoooxTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mode = self.panel_mode;
         vec![
+            MenuItem::Standard(menu::StandardItem {
+                label: if self.recording {
+                    "Aufnahme stoppen".into()
+                } else {
+                    "Aufnahme starten".into()
+                },
+                activate: Box::new(|t: &mut Self| {
+                    let _ = t.tx.send(AppCommand::Toggle);
+                }),
+                ..Default::default()
+            }),
+            MenuItem::Separator,
             MenuItem::Standard(menu::StandardItem {
                 label: "Einstellungen".into(),
                 activate: Box::new(|t: &mut Self| {
