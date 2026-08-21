@@ -198,8 +198,9 @@ Unverändert; auf GNOME weiterhin AppIndicator-Extension nötig.
 **FR-21 — Setup-Wizard.** Beim ersten Start: Systemprüfung, venv-Installation,
 GPU-Angebot, initiale Modellauswahl. Anzupassen sind die geprüften Voraussetzungen:
 `xdotool`/`xprop` entfallen. Neu geprüft und angezeigt werden:
-Schreibrecht auf `/dev/uinput` (für Auto-Paste) und ein Angebot, den passenden
-`bind`-Block für `~/.config/niri/config.kdl` in die Zwischenablage zu legen.
+Vorhandensein von `wl-clipboard` (für die Zwischenablage), Schreibrecht auf
+`/dev/uinput` (für Auto-Paste) und ein Angebot, den passenden `bind`-Block für
+`~/.config/niri/config.kdl` in die Zwischenablage zu legen.
 
 **FR-22 — Autostart.** Schreibt bzw. entfernt `~/.config/autostart/vooox.desktop`,
 mit `$APPIMAGE`-Pfad wenn als AppImage ausgeführt, sonst mit dem Pfad des laufenden
@@ -326,9 +327,7 @@ Beim Testen gefunden und mitbehoben — alle drei vorbestehend, keine Folge des 
 
 Offen, bewusst nicht angefasst:
 
-- Der Setup-Wizard prüft `/dev/uinput` und `niri`, aber noch nicht `wl-clipboard`.
 - `gpu.rs` meldet die GPU als einsatzbereit, sobald `ctranslate2` ein CUDA-Device
   zählt. Genau diese Prüfung war grün, während `libcublas` nicht ladbar war — ein
   echter Mini-Inferenzlauf wäre das belastbarere Signal.
-- Die Python-Sidecar-Tests liefen nicht: `pytest` ist weder im System noch in der venv
-  installiert.
+(Der Wizard prüft inzwischen auch `wl-clipboard`; die Python-Sidecar-Tests laufen.)

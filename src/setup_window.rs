@@ -72,14 +72,16 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
     subtitle.add_css_class("dim-label");
     subtitle.set_margin_bottom(6);
 
-    // Three status rows, each with its own colored icon so wrapping never
+    // Four status rows, each with its own colored icon so wrapping never
     // separates the icon from the text body.
     let python_row = StatusRow::new();
+    let clipboard_row = StatusRow::new();
     let uinput_row = StatusRow::new();
     let niri_row = StatusRow::new();
 
     let list = GtkBox::new(Orientation::Vertical, 8);
     list.append(&python_row.widget);
+    list.append(&clipboard_row.widget);
     list.append(&uinput_row.widget);
     list.append(&niri_row.widget);
 
@@ -110,6 +112,7 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
 
     let run_check = {
         let python_row = python_row.clone();
+        let clipboard_row = clipboard_row.clone();
         let uinput_row = uinput_row.clone();
         let niri_row = niri_row.clone();
         let instructions = instructions.clone();
@@ -129,6 +132,25 @@ fn build_page_system_check(stack: &Stack) -> GtkBox {
                     false
                 }
             };
+            // wl-clipboard is not optional in practice: a Wayland client may
+            // only set the selection while focused, and the dictation overlay
+            // never takes focus, so without wl-copy the transcript cannot
+            // reach the clipboard at all.
+            if which("wl-copy") {
+                clipboard_row.set(
+                    Status::Ok,
+                    "<tt>wl-clipboard</tt> gefunden — Transkripte landen in der Zwischenablage.",
+                );
+            } else {
+                clipboard_row.set(
+                    Status::Warn,
+                    "<tt>wl-clipboard</tt> nicht gefunden — ohne <tt>wl-copy</tt> kann vooox die \
+                     Zwischenablage nicht setzen (ein Wayland-Client darf das nur mit Fokus, und \
+                     das Diktat-Overlay nimmt bewusst keinen). Installiere das Paket \
+                     <tt>wl-clipboard</tt>.",
+                );
+            }
+
             // Optional capabilities: warning / info only, never blocks setup.
             if uinput_writable() {
                 uinput_row.set(

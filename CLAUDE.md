@@ -46,7 +46,7 @@ without `$VOOOX_SERVER` therefore fails to start the sidecar.
 
 ```bash
 cargo test --bin vooox                                     # 26 Rust unit tests
-python3 -m pytest whisper_server/tests/test_server.py -q  # 7 Python sidecar tests
+python3 -m pytest whisper_server/tests/test_server.py -q  # 7 Python sidecar tests (needs pytest in the venv)
 ./target/debug/vooox --test-pipeline tests/fixtures/hello_de.wav  # headless E2E
 ```
 
