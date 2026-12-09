@@ -97,6 +97,7 @@ pub struct DictationPanel {
     mode: Rc<Cell<PanelMode>>,
     mode_action: gio::SimpleAction,
     model_action: gio::SimpleAction,
+    model_menu: gio::Menu,
     processing_started_at: Rc<Cell<Option<std::time::Instant>>>,
     /// Virtual keyboard on /dev/uinput, opened once at startup. None when the
     /// device isn't writable — auto-paste then degrades to clipboard-only.
@@ -119,7 +120,8 @@ impl DictationPanel {
         let status_label = build_status_label();
         let timer_label = build_timer_label();
         let level_bar = build_level_bar();
-        let menu_btn = build_menu_button();
+        let model_menu = gio::Menu::new();
+        let menu_btn = build_menu_button(&model_menu);
         let header_box = build_header_box(&status_label, &timer_label, &level_bar, &menu_btn);
 
         let text_view = build_text_view();
@@ -186,6 +188,7 @@ impl DictationPanel {
             mode: Rc::new(Cell::new(initial_mode)),
             mode_action,
             model_action,
+            model_menu,
             processing_started_at: Rc::new(Cell::new(None)),
             virtual_kb: Rc::new(RefCell::new(virtual_kb)),
             pending_auto_paste: Rc::new(Cell::new(false)),
@@ -200,7 +203,18 @@ impl DictationPanel {
     pub fn set_active_model(&self, model: Option<&str>) {
         self.model_action.set_state(&model.unwrap_or_default().to_variant());
         self.model_action.set_enabled(true);
+        self.refresh_model_menu(&models::downloaded());
         self.status_label.set_text(if model.is_some() { "○ Bereit" } else { "Kein Modell aktiv" });
+    }
+
+    pub fn refresh_model_menu(&self, downloaded: &[&str]) {
+        let active = self.model_action.state().and_then(|state| state.get::<String>());
+        self.model_menu.remove_all();
+        for (id, label) in models::menu_choices(downloaded, active.as_deref()) {
+            let item = gio::MenuItem::new(Some(&label), None);
+            item.set_action_and_target_value(Some("panel.model"), Some(&id.to_variant()));
+            self.model_menu.append_item(&item);
+        }
     }
 
     /// Switch between Window and Icon modes. Idempotent.
@@ -685,8 +699,8 @@ fn build_level_bar() -> LevelBar {
     bar
 }
 
-fn build_menu_button() -> MenuButton {
-    let menu_model = build_menu_model();
+fn build_menu_button(model_menu: &gio::Menu) -> MenuButton {
+    let menu_model = build_menu_model(model_menu);
     let btn = MenuButton::builder()
         .icon_name("view-more-symbolic")
         .menu_model(&menu_model)
@@ -696,18 +710,12 @@ fn build_menu_button() -> MenuButton {
     btn
 }
 
-fn build_menu_model() -> gio::Menu {
+fn build_menu_model(model_menu: &gio::Menu) -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append(Some("Verlauf"), Some("panel.history"));
     menu.append(Some("Einstellungen"), Some("panel.settings"));
 
-    let models = gio::Menu::new();
-    for (id, label) in models::choices() {
-        let item = gio::MenuItem::new(Some(&label), None);
-        item.set_action_and_target_value(Some("panel.model"), Some(&id.to_variant()));
-        models.append_item(&item);
-    }
-    menu.append_section(Some("Modell"), &models);
+    menu.append_section(Some("Modell"), model_menu);
 
     let modes = gio::Menu::new();
     for (label, value) in [("Diktierfenster", "window"), ("Nur Icon", "icon")] {

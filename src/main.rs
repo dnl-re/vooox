@@ -215,6 +215,27 @@ fn build_ui(app: &Application) {
         });
     }
 
+    // Refresh cached menus after downloads or when a GGUF is copied in manually.
+    let mut downloaded = models::downloaded();
+    panel.refresh_model_menu(&downloaded);
+    let model_refresh = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+        let current = models::downloaded();
+        if current != downloaded {
+            panel.refresh_model_menu(&current);
+            if let Some(tray) = &tray_handle {
+                tray::set_downloaded(tray, current.clone());
+            }
+            downloaded = current;
+        }
+        glib::ControlFlow::Continue
+    });
+    let model_refresh = Cell::new(Some(model_refresh));
+    app.connect_shutdown(move |_| {
+        if let Some(source) = model_refresh.take() {
+            source.remove();
+        }
+    });
+
     let hold = Cell::new(Some(app.hold()));
     app.connect_shutdown(move |_| drop(hold.take()));
 }

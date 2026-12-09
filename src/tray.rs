@@ -22,11 +22,12 @@ pub(crate) struct VoooxTray {
     panel_mode: PanelMode,
     model: Option<String>,
     loading: bool,
+    downloaded: Vec<&'static str>,
 }
 
 impl VoooxTray {
     fn model_menu(&self) -> MenuItem<Self> {
-        let submenu = models::choices()
+        let submenu = models::menu_choices(&self.downloaded, self.model.as_deref())
             .map(|(id, label)| {
                 MenuItem::Checkmark(menu::CheckmarkItem {
                     label,
@@ -152,6 +153,7 @@ pub fn spawn_tray(tx: Sender<AppCommand>, initial_mode: PanelMode) -> Option<Han
         panel_mode: initial_mode,
         model: None,
         loading: true,
+        downloaded: models::downloaded(),
     };
     match tray.spawn() {
         Ok(handle) => Some(handle),
@@ -182,4 +184,8 @@ pub fn set_model(handle: &Handle<VoooxTray>, model: Option<String>) {
         tray.model = model;
         tray.loading = false;
     });
+}
+
+pub fn set_downloaded(handle: &Handle<VoooxTray>, downloaded: Vec<&'static str>) {
+    handle.update(move |tray| tray.downloaded = downloaded);
 }
