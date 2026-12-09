@@ -82,6 +82,9 @@ impl CrispClient {
             .collect::<String>();
         let http = reqwest::Client::builder()
             .no_proxy()
+            // The desktop worker's runtime pauses between requests. CrispASR
+            // can close an idle socket while the client cannot observe EOF.
+            .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(2))
             .build()
@@ -161,7 +164,15 @@ impl CrispClient {
             .multipart(form)
             .send()
             .await
-            .map_err(|e| format!("CrispASR: {e}"))?;
+            .map_err(|error| {
+                let mut message = format!("CrispASR: {error}");
+                let mut cause = std::error::Error::source(&error);
+                while let Some(error) = cause {
+                    message.push_str(&format!("\n{error}"));
+                    cause = error.source();
+                }
+                message
+            })?;
         if !response.status().is_success() {
             let status = response.status();
             let message = response.text().await.unwrap_or_default();
