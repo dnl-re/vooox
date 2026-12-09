@@ -28,6 +28,7 @@ pub enum ClientMsg {
     Models,
     Config { model: String, language: String },
     EnsureModel { model: String },
+    PrepareModel,
     Transcribe { audio_b64: String },
     Shutdown,
 }
@@ -72,6 +73,16 @@ impl WhisperClient {
     pub async fn ensure_model(&self, model: &str) -> Result<(), String> {
         let mut ws = self.connect().await?;
         send_msg(&mut ws, &ClientMsg::EnsureModel { model: model.into() }).await?;
+        match recv_msg(&mut ws).await? {
+            ServerMsg::Ready { .. } => Ok(()),
+            ServerMsg::Error { msg } => Err(msg),
+            other => Err(format!("unexpected: {other:?}")),
+        }
+    }
+
+    pub async fn prepare_model(&self) -> Result<(), String> {
+        let mut ws = self.connect().await?;
+        send_msg(&mut ws, &ClientMsg::PrepareModel).await?;
         match recv_msg(&mut ws).await? {
             ServerMsg::Ready { .. } => Ok(()),
             ServerMsg::Error { msg } => Err(msg),

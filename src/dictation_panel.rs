@@ -3,7 +3,8 @@ use crate::config::{Config, PanelMode};
 use crate::history::{History, HistoryEntry};
 use crate::layer_window;
 use crate::paste::{self, VirtualKeyboard};
-use crate::tray::{AppCommand, WHISPER_MODELS};
+use crate::models;
+use crate::tray::AppCommand;
 use crossbeam_channel::Sender;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -95,6 +96,7 @@ pub struct DictationPanel {
     base_text: Rc<RefCell<String>>,
     mode: Rc<Cell<PanelMode>>,
     mode_action: gio::SimpleAction,
+    model_action: gio::SimpleAction,
     processing_started_at: Rc<Cell<Option<std::time::Instant>>>,
     /// Virtual keyboard on /dev/uinput, opened once at startup. None when the
     /// device isn't writable — auto-paste then degrades to clipboard-only.
@@ -147,7 +149,7 @@ impl DictationPanel {
         set_initial_layout_visibility(initial_mode, &window_layout, &pill_layout);
 
         // ── actions, gestures, lifecycle ──────────────────────────────────
-        let mode_action = wire_kebab_actions(&window, &cmd_tx, &config, initial_mode);
+        let (mode_action, model_action) = wire_kebab_actions(&window, &cmd_tx, initial_mode);
         wire_close_request(&window);
 
         // Overlay layer surface, anchored bottom-center. Done before the first
@@ -183,10 +185,22 @@ impl DictationPanel {
             base_text: Rc::new(RefCell::new(String::new())),
             mode: Rc::new(Cell::new(initial_mode)),
             mode_action,
+            model_action,
             processing_started_at: Rc::new(Cell::new(None)),
             virtual_kb: Rc::new(RefCell::new(virtual_kb)),
             pending_auto_paste: Rc::new(Cell::new(false)),
         }
+    }
+
+    pub fn set_model_loading(&self) {
+        self.status_label.set_text("Modell wird geladen …");
+        self.model_action.set_enabled(false);
+    }
+
+    pub fn set_active_model(&self, model: Option<&str>) {
+        self.model_action.set_state(&model.unwrap_or_default().to_variant());
+        self.model_action.set_enabled(true);
+        self.status_label.set_text(if model.is_some() { "○ Bereit" } else { "Kein Modell aktiv" });
     }
 
     /// Switch between Window and Icon modes. Idempotent.
@@ -635,14 +649,6 @@ fn schedule_auto_paste(
     });
 }
 
-pub(crate) fn space_join(existing: &str, seg: &str) -> String {
-    if !existing.is_empty() && !existing.ends_with(' ') && !seg.starts_with(' ') {
-        format!(" {seg}")
-    } else {
-        seg.to_string()
-    }
-}
-
 // ─── widget builders ────────────────────────────────────────────────────────
 
 fn install_css() {
@@ -696,9 +702,9 @@ fn build_menu_model() -> gio::Menu {
     menu.append(Some("Einstellungen"), Some("panel.settings"));
 
     let models = gio::Menu::new();
-    for m in WHISPER_MODELS {
-        let item = gio::MenuItem::new(Some(m), None);
-        item.set_action_and_target_value(Some("panel.model"), Some(&m.to_variant()));
+    for (id, label) in models::choices() {
+        let item = gio::MenuItem::new(Some(&label), None);
+        item.set_action_and_target_value(Some("panel.model"), Some(&id.to_variant()));
         models.append_item(&item);
     }
     menu.append_section(Some("Modell"), &models);
@@ -865,14 +871,12 @@ fn set_initial_layout_visibility(mode: PanelMode, window_layout: &GtkBox, pill_l
 // ─── action wiring ──────────────────────────────────────────────────────────
 
 /// Wires the kebab-menu's `panel.*` actions to outgoing AppCommands.
-/// Returns the stateful mode-action so the panel can keep its radio state
-/// in sync when the mode is changed via the tray instead of the kebab.
+/// Returns the stateful actions so their radio state follows the app's selection.
 fn wire_kebab_actions(
     window: &ApplicationWindow,
     cmd_tx: &Sender<AppCommand>,
-    config: &Rc<RefCell<Config>>,
     initial_mode: PanelMode,
-) -> gio::SimpleAction {
+) -> (gio::SimpleAction, gio::SimpleAction) {
     let action_group = gio::SimpleActionGroup::new();
 
     for (name, cmd) in [
@@ -891,13 +895,12 @@ fn wire_kebab_actions(
     let model_action = gio::SimpleAction::new_stateful(
         "model",
         Some(glib::VariantTy::STRING),
-        &config.borrow().model.to_variant(),
+        &"".to_variant(),
     );
     let tx = cmd_tx.clone();
-    model_action.connect_activate(move |action, param| {
-        if let Some(s) = param.and_then(|p| p.get::<String>()) {
-            action.set_state(&s.to_variant());
-            let _ = tx.send(AppCommand::SetModel(s));
+    model_action.connect_activate(move |_, param| {
+        if let Some(model) = param.and_then(|p| p.get::<String>()) {
+            let _ = tx.try_send(AppCommand::SetModel(model));
         }
     });
     action_group.add_action(&model_action);
@@ -919,7 +922,7 @@ fn wire_kebab_actions(
     action_group.add_action(&mode_action);
 
     window.insert_action_group("panel", Some(&action_group));
-    mode_action
+    (mode_action, model_action)
 }
 
 fn wire_close_request(window: &ApplicationWindow) {

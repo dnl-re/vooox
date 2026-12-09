@@ -1,4 +1,5 @@
 use crate::config::PanelMode;
+use crate::models;
 use crossbeam_channel::Sender;
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::{menu, MenuItem, Tray};
@@ -15,14 +16,41 @@ pub enum AppCommand {
     Quit,
 }
 
-pub const WHISPER_MODELS: &[&str] = &[
-    "tiny", "base", "small", "medium", "large-v2", "large-v3",
-];
-
 pub(crate) struct VoooxTray {
     tx: Sender<AppCommand>,
     recording: bool,
     panel_mode: PanelMode,
+    model: Option<String>,
+    loading: bool,
+}
+
+impl VoooxTray {
+    fn model_menu(&self) -> MenuItem<Self> {
+        let submenu = models::choices()
+            .map(|(id, label)| {
+                MenuItem::Checkmark(menu::CheckmarkItem {
+                    label,
+                    checked: self.model.as_deref() == Some(id),
+                    enabled: !self.recording && !self.loading,
+                    activate: Box::new(move |tray: &mut Self| {
+                        let _ = tray.tx.try_send(AppCommand::SetModel(id.into()));
+                    }),
+                    ..Default::default()
+                })
+            })
+            .collect();
+
+        MenuItem::SubMenu(menu::SubMenu {
+            label: if self.loading {
+                "Modell wird geladen …"
+            } else {
+                "Modell"
+            }
+            .into(),
+            submenu,
+            ..Default::default()
+        })
+    }
 }
 
 impl Tray for VoooxTray {
@@ -31,7 +59,11 @@ impl Tray for VoooxTray {
     }
 
     fn title(&self) -> String {
-        if self.recording { "vooox — aufnehmen".into() } else { "vooox".into() }
+        if self.recording {
+            "vooox — aufnehmen".into()
+        } else {
+            "vooox".into()
+        }
     }
 
     fn icon_name(&self) -> String {
@@ -78,6 +110,7 @@ impl Tray for VoooxTray {
                 }),
                 ..Default::default()
             }),
+            self.model_menu(),
             MenuItem::SubMenu(menu::SubMenu {
                 label: "Modus".into(),
                 submenu: vec![
@@ -113,7 +146,13 @@ impl Tray for VoooxTray {
 }
 
 pub fn spawn_tray(tx: Sender<AppCommand>, initial_mode: PanelMode) -> Option<Handle<VoooxTray>> {
-    let tray = VoooxTray { tx, recording: false, panel_mode: initial_mode };
+    let tray = VoooxTray {
+        tx,
+        recording: false,
+        panel_mode: initial_mode,
+        model: None,
+        loading: true,
+    };
     match tray.spawn() {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -132,4 +171,15 @@ pub fn set_recording(handle: &Handle<VoooxTray>, recording: bool) {
 
 pub fn set_panel_mode(handle: &Handle<VoooxTray>, mode: PanelMode) {
     handle.update(|t| t.panel_mode = mode);
+}
+
+pub fn set_loading(handle: &Handle<VoooxTray>, loading: bool) {
+    handle.update(|tray| tray.loading = loading);
+}
+
+pub fn set_model(handle: &Handle<VoooxTray>, model: Option<String>) {
+    handle.update(|tray| {
+        tray.model = model;
+        tray.loading = false;
+    });
 }

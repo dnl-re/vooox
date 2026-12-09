@@ -1,6 +1,8 @@
 use crate::audio;
 use crate::config::Config;
-use crate::gpu;
+use crate::{crispasr, gpu, models, sidecar};
+use crate::tray::AppCommand;
+use crossbeam_channel::Sender;
 use crate::whisper_client::WhisperClient;
 use crate::whisper_models;
 use glib;
@@ -19,7 +21,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(app: &Application, config: Rc<RefCell<Config>>, whisper_port: u16) -> Self {
+    pub fn new(app: &Application, config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) -> Self {
         let window = ApplicationWindow::builder()
             .application(app)
             .title("vooox — Einstellungen")
@@ -37,8 +39,8 @@ impl SettingsWindow {
             Some(&Label::new(Some("Mikrofon"))),
         );
         notebook.append_page(
-            &build_whisper_tab(Rc::clone(&config), whisper_port),
-            Some(&Label::new(Some("Whisper"))),
+            &build_model_tab(Rc::clone(&config), commands),
+            Some(&Label::new(Some("Modelle"))),
         );
         notebook.append_page(
             &build_shortcut_tab(),
@@ -219,9 +221,9 @@ fn build_microphone_tab(window: &ApplicationWindow, config: Rc<RefCell<Config>>)
     vbox
 }
 
-// ── Whisper-Tab ───────────────────────────────────────────────────────────
+// ── Modell-Tab ───────────────────────────────────────────────────────────
 
-fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
+fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) -> GtkBox {
     let vbox = GtkBox::new(Orientation::Vertical, 10);
     vbox.set_margin_top(12);
     vbox.set_margin_start(12);
@@ -230,8 +232,8 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
     let model_lbl = Label::new(Some("Modell:"));
     model_lbl.set_xalign(0.0);
     let model_combo = ComboBoxText::new();
-    for m in whisper_models::MODELS {
-        model_combo.append(Some(m.id), m.id);
+    for (id, label) in models::choices() {
+        model_combo.append(Some(id), &label);
     }
     model_combo.set_active_id(Some(&config.borrow().model));
 
@@ -243,13 +245,16 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
 
     let size_lbl = Label::new(None);
     size_lbl.set_xalign(0.0);
+    size_lbl.set_wrap(true);
 
+    let activate_btn = Button::with_label("Modell aktivieren");
     let download_btn = Button::with_label("Modell herunterladen");
     let delete_btn = Button::with_label("Modell löschen");
     let spinner = Spinner::new();
     spinner.set_visible(false);
 
     let action_row = GtkBox::new(Orientation::Horizontal, 8);
+    action_row.append(&activate_btn);
     action_row.append(&download_btn);
     action_row.append(&delete_btn);
     action_row.append(&spinner);
@@ -263,6 +268,14 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
         move || {
             let Some(id) = model_combo.active_id() else { return };
             let id = id.to_string();
+            if let Some(model) = crispasr::model(&id) {
+                let path = model.path();
+                status_lbl.set_text(if path.is_file() { "GGUF-Datei vorhanden" } else { "GGUF-Datei fehlt" });
+                size_lbl.set_text(&path.display().to_string());
+                download_btn.set_sensitive(false);
+                delete_btn.set_sensitive(false);
+                return;
+            }
             size_lbl.set_text(&format!("Größe: {}", whisper_models::size_label(&id)));
             if whisper_models::is_downloaded(&id) {
                 status_lbl.set_markup("Status: <b>✓ heruntergeladen</b>");
@@ -278,12 +291,12 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
     refresh_state();
 
     {
-        let cfg = Rc::clone(&config);
         let refresh_state = refresh_state.clone();
-        model_combo.connect_changed(move |cb| {
-            if let Some(m) = cb.active_id() {
-                cfg.borrow_mut().model = m.to_string();
-                refresh_state();
+        model_combo.connect_changed(move |_| refresh_state());
+        let model_combo = model_combo.clone();
+        activate_btn.connect_clicked(move |_| {
+            if let Some(model) = model_combo.active_id() {
+                let _ = commands.try_send(AppCommand::SetModel(model.to_string()));
             }
         });
     }
@@ -300,6 +313,7 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
             let id = id.to_string();
             btn.set_sensitive(false);
             delete_btn.set_sensitive(false);
+            model_combo.set_sensitive(false);
             spinner.set_visible(true);
             spinner.start();
             status_lbl.set_text(&format!(
@@ -317,40 +331,34 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
                     }
                 };
                 let result = rt.block_on(async {
-                    let client = WhisperClient::new(whisper_port);
-                    client.ensure_model(&id_clone).await
+                    // An isolated CPU downloader cannot replace the active model
+                    // or compete with the dictation backend for GPU memory.
+                    let (_child, port) = sidecar::spawn_whisper(Some(true))?;
+                    crate::whisper_client::wait_for_ready(port, 60).await?;
+                    WhisperClient::new(port).ensure_model(&id_clone).await
                 });
                 let _ = tx.send(result);
             });
 
             let spinner = spinner.clone();
+            let model_combo = model_combo.clone();
             let status_lbl = status_lbl.clone();
             let refresh_state = refresh_state.clone();
             glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-                match rx.try_recv() {
-                    Ok(Ok(())) => {
-                        spinner.stop();
-                        spinner.set_visible(false);
-                        status_lbl.set_markup("<b>✓ Download abgeschlossen.</b>");
-                        refresh_state();
-                        glib::ControlFlow::Break
-                    }
-                    Ok(Err(e)) => {
-                        spinner.stop();
-                        spinner.set_visible(false);
-                        status_lbl.set_text(&format!("✗ Fehler: {e}"));
-                        refresh_state();
-                        glib::ControlFlow::Break
-                    }
-                    Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        spinner.stop();
-                        spinner.set_visible(false);
-                        status_lbl.set_text("✗ Download-Thread abgebrochen.");
-                        refresh_state();
-                        glib::ControlFlow::Break
-                    }
+                let result = match rx.try_recv() {
+                    Ok(result) => result,
+                    Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => Err("Download-Thread abgebrochen.".into()),
+                };
+                spinner.stop();
+                spinner.set_visible(false);
+                model_combo.set_sensitive(true);
+                refresh_state();
+                match result {
+                    Ok(()) => status_lbl.set_text("Download abgeschlossen."),
+                    Err(e) => status_lbl.set_text(&format!("Download fehlgeschlagen: {e}")),
                 }
+                glib::ControlFlow::Break
             });
         });
     }
@@ -359,8 +367,13 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
         let model_combo = model_combo.clone();
         let status_lbl = status_lbl.clone();
         let refresh_state = refresh_state.clone();
+        let config = Rc::clone(&config);
         delete_btn.connect_clicked(move |_| {
             let Some(id) = model_combo.active_id() else { return };
+            if config.borrow().model == id.as_str() {
+                status_lbl.set_text("Aktiviere zuerst ein anderes Modell.");
+                return;
+            }
             match whisper_models::delete_cache(&id) {
                 Ok(()) => status_lbl.set_markup("<b>✓ Modell gelöscht.</b>"),
                 Err(e) => status_lbl.set_text(&format!("✗ Löschen fehlgeschlagen: {e}")),
@@ -411,7 +424,7 @@ fn build_whisper_tab(config: Rc<RefCell<Config>>, whisper_port: u16) -> GtkBox {
     vbox
 }
 
-// ── GPU-Sektion innerhalb des Whisper-Tabs ───────────────────────────────────
+// ── GPU-Sektion für faster-whisper ───────────────────────────────────
 
 fn build_gpu_section(config: Rc<RefCell<Config>>) -> GtkBox {
     let section = GtkBox::new(Orientation::Vertical, 6);

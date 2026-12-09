@@ -37,6 +37,16 @@ pub fn model(id: &str) -> Option<&'static CrispModel> {
     MODELS.iter().find(|model| model.id == id)
 }
 
+pub fn validate_language(language: &str) -> Result<(), String> {
+    match language {
+        "auto" | "ar" | "de" | "el" | "en" | "es" | "fr" | "it" | "ja" | "ko" | "nl" | "pl"
+        | "pt" | "vi" | "zh" => Ok(()),
+        _ => Err(format!(
+            "Cohere Transcribe 2 unterstützt die Sprache {language:?} nicht. Wähle eine andere Sprache oder die automatische Erkennung."
+        )),
+    }
+}
+
 #[derive(Deserialize)]
 struct Transcript {
     text: String,
@@ -126,6 +136,7 @@ impl CrispClient {
     }
 
     pub async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<String, String> {
+        validate_language(language)?;
         let file = Part::bytes(wav)
             .file_name("dictation.wav")
             .mime_str("audio/wav")

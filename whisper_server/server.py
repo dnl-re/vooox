@@ -173,6 +173,14 @@ async def handle_ensure_model(ws, msg: dict):
         await ws.send(json.dumps({"type": "error", "msg": f"ensure_model: {e}"}))
 
 
+async def handle_prepare_model(ws):
+    try:
+        await asyncio.to_thread(state.get_model)
+        await ws.send(json.dumps({"type": "ready", "model": state.model_name}))
+    except Exception as e:
+        await ws.send(json.dumps({"type": "error", "msg": f"prepare_model: {e}"}))
+
+
 async def handle_transcribe(ws, msg: dict):
     import time
     audio_b64 = msg.get("audio_b64", "")
@@ -246,6 +254,8 @@ async def handler(ws):
                 await handle_models(ws)
             elif t == "config":
                 await handle_config(ws, msg)
+            elif t == "prepare_model":
+                await handle_prepare_model(ws)
             elif t == "ensure_model":
                 await handle_ensure_model(ws, msg)
             elif t == "transcribe":
