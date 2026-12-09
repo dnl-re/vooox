@@ -1,0 +1,156 @@
+use crate::paths;
+use crate::sidecar::{kill_with_parent, ManagedChild};
+use reqwest::multipart::{Form, Part};
+use serde::Deserialize;
+use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+pub struct CrispModel {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub file: &'static str,
+}
+
+pub const MODELS: &[CrispModel] = &[
+    CrispModel {
+        id: "cohere-transcribe-2-q8_0",
+        label: "Cohere Transcribe 2 · Q8_0",
+        file: "cohere-transcribe-2-q8_0.gguf",
+    },
+    CrispModel {
+        id: "cohere-transcribe-2-nano-q8_0",
+        label: "Cohere Transcribe 2 Nano · Q8_0",
+        file: "cohere-transcribe-2-nano-q8_0.gguf",
+    },
+];
+
+impl CrispModel {
+    pub fn path(&self) -> PathBuf {
+        paths::data_dir().join("models").join(self.file)
+    }
+}
+
+pub fn model(id: &str) -> Option<&'static CrispModel> {
+    MODELS.iter().find(|model| model.id == id)
+}
+
+#[derive(Deserialize)]
+struct Transcript {
+    text: String,
+}
+
+pub struct CrispClient {
+    http: reqwest::Client,
+    url: String,
+    token: String,
+}
+
+impl CrispClient {
+    pub async fn start(model: &Path, force_cpu: bool) -> Result<(ManagedChild, Self), String> {
+        let model = model
+            .canonicalize()
+            .map_err(|e| format!("CrispASR-Modell {}: {e}", model.display()))?;
+        if !model.is_file() {
+            return Err(format!(
+                "CrispASR-Modell {} ist keine Datei",
+                model.display()
+            ));
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let mut random = [0; 24];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut random))
+            .map_err(|e| format!("CrispASR API-Schlüssel: {e}"))?;
+        let token = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(2))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let client = Self {
+            http,
+            url: format!("http://127.0.0.1:{port}"),
+            token,
+        };
+
+        let binary = std::env::var_os("VOOOX_CRISPASR").unwrap_or_else(|| "crispasr".into());
+        let mut command = Command::new(&binary);
+        command
+            .args(["--server", "--host", "127.0.0.1", "--port"])
+            .arg(port.to_string())
+            .arg("-m")
+            .arg(model)
+            .env("CRISPASR_API_KEYS", &client.token);
+        if force_cpu {
+            command.arg("--no-gpu");
+        }
+        kill_with_parent(&mut command);
+        // CrispASR v0.8.57 needs an explicit port. Authentication distinguishes
+        // our server from any other process that binds the port in this gap.
+        drop(listener);
+        let mut child =
+            ManagedChild(command.spawn().map_err(|e| {
+                format!("CrispASR konnte nicht gestartet werden ({binary:?}): {e}")
+            })?);
+        client.wait_until_ready(&mut child).await?;
+        Ok((child, client))
+    }
+
+    async fn wait_until_ready(&self, child: &mut ManagedChild) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline {
+            if let Some(status) = child.0.try_wait().map_err(|e| e.to_string())? {
+                return Err(format!("CrispASR wurde beim Laden beendet ({status})"));
+            }
+            let response = self
+                .http
+                .get(format!("{}/v1/models", self.url))
+                .bearer_auth(&self.token)
+                .timeout(Duration::from_secs(1))
+                .send()
+                .await;
+            if response.is_ok_and(|response| response.status().is_success()) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Err("CrispASR war nach 90 Sekunden noch nicht bereit".into())
+    }
+
+    pub async fn transcribe(&self, wav: Vec<u8>, language: &str) -> Result<String, String> {
+        let file = Part::bytes(wav)
+            .file_name("dictation.wav")
+            .mime_str("audio/wav")
+            .map_err(|e| e.to_string())?;
+        let form = Form::new()
+            .part("file", file)
+            .text("language", language.to_owned());
+        let response = self
+            .http
+            .post(format!("{}/v1/audio/transcriptions", self.url))
+            .bearer_auth(&self.token)
+            .timeout(Duration::from_secs(600))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| format!("CrispASR: {e}"))?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let message = response.text().await.unwrap_or_default();
+            return Err(format!("CrispASR ({status}): {message}"));
+        }
+        response
+            .json::<Transcript>()
+            .await
+            .map(|transcript| transcript.text)
+            .map_err(|e| format!("CrispASR-Antwort: {e}"))
+    }
+}

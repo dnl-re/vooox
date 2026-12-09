@@ -42,7 +42,36 @@ fn find_server_script() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-pub fn spawn_sidecar() -> Result<(Child, u16), String> {
+pub fn kill_with_parent(cmd: &mut Command) {
+    // Linux delivers this signal when the thread that spawned the child exits.
+    let parent = std::process::id();
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::getppid() as u32 != parent {
+                return Err(std::io::Error::from_raw_os_error(libc::ESRCH));
+            }
+            Ok(())
+        });
+    }
+}
+
+pub struct ManagedChild(pub Child);
+
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+pub fn spawn_sidecar() -> Result<(ManagedChild, u16), String> {
+    spawn_whisper(None)
+}
+
+pub fn spawn_whisper(force_cpu: Option<bool>) -> Result<(ManagedChild, u16), String> {
     let server_path = find_server_script()
         .ok_or("whisper_server/server.py not found — set $VOOOX_SERVER to its path")?;
 
@@ -51,22 +80,16 @@ pub fn spawn_sidecar() -> Result<(Child, u16), String> {
     cmd.arg(&server_path)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-
-    // Tie the sidecar's lifetime to ours at the kernel level. Without this a
-    // hard kill of vooox (SIGKILL, crash) leaves the sidecar running — and it
-    // holds several GB of VRAM, so the next start then fails with CUDA OOM.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
+    if let Some(force_cpu) = force_cpu {
+        cmd.env("VOOOX_FORCE_CPU", if force_cpu { "1" } else { "0" });
     }
+    kill_with_parent(&mut cmd);
 
-    let mut child = cmd
+    let mut child = ManagedChild(cmd
         .spawn()
-        .map_err(|e| format!("could not start sidecar ({}): {e}", python.display()))?;
+        .map_err(|e| format!("could not start sidecar ({}): {e}", python.display()))?);
 
-    let stdout = child.stdout.take().unwrap();
+    let stdout = child.0.stdout.take().unwrap();
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
     reader

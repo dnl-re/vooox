@@ -1,5 +1,6 @@
 mod audio;
 mod config;
+mod crispasr;
 mod dictation_panel;
 mod gpu;
 mod history;
@@ -11,6 +12,7 @@ mod settings;
 mod setup_window;
 mod sidecar;
 mod tray;
+mod transcription;
 mod whisper_client;
 mod whisper_models;
 
@@ -38,22 +40,22 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // ── headless test-pipeline mode ───────────────────────────────────────────
 
 async fn run_test_pipeline_async(wav_path: &str) -> i32 {
-    let (mut child, port) = match sidecar::spawn_sidecar() {
-        Ok(x) => x,
-        Err(e) => { eprintln!("sidecar error: {e}"); return 1; }
-    };
-    if let Err(e) = whisper_client::wait_for_ready(port, 60).await {
-        eprintln!("{e}");
-        let _ = child.kill();
-        return 1;
-    }
     let wav = match std::fs::read(wav_path) {
-        Ok(b) => b,
-        Err(e) => { eprintln!("read {wav_path}: {e}"); let _ = child.kill(); return 1; }
+        Ok(wav) => wav,
+        Err(e) => {
+            eprintln!("read {wav_path}: {e}");
+            return 1;
+        }
     };
-    let client = WhisperClient::new(port);
-    let result = client.transcribe(&wav, |seg| print!("{seg} ")).await;
-    let _ = child.kill();
+    let config = Config::load();
+    let engine = match transcription::Engine::start(&config).await {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("ASR setup: {e}");
+            return 1;
+        }
+    };
+    let result = engine.transcribe(wav, &config.language, |seg| print!("{seg} ")).await;
     match result {
         Ok(full) => { println!("\n--- full: {full}"); 0 }
         Err(e) => { eprintln!("transcribe error: {e}"); 1 }
@@ -300,14 +302,8 @@ fn build_ui(app: &Application) {
 
     let _hold = app.hold();
 
-    let pid = sidecar.id() as libc::pid_t;
-    std::mem::forget(sidecar);
-    app.connect_shutdown(move |_| {
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-    });
-
-    // A hard kill never reaches connect_shutdown; PR_SET_PDEATHSIG in
-    // sidecar.rs covers that case at the kernel level.
+    let child = RefCell::new(Some(sidecar));
+    app.connect_shutdown(move |_| drop(child.borrow_mut().take()));
 }
 
 // ── recording state machine ───────────────────────────────────────────────

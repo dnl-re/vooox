@@ -1041,7 +1041,7 @@ fn show_ready_page(window: &ApplicationWindow, on_done: Rc<dyn Fn()>) {
 /// keep a long-lived sidecar — the normal app bootstrap will spawn its own.
 fn run_ensure_model(model: String, tx: mpsc::Sender<Result<(), String>>) {
     std::thread::spawn(move || {
-        let (mut child, port) = match sidecar::spawn_sidecar() {
+        let (_child, port) = match sidecar::spawn_sidecar() {
             Ok(x) => x,
             Err(e) => {
                 let _ = tx.send(Err(format!("Sidecar-Start fehlgeschlagen: {e}")));
@@ -1051,8 +1051,7 @@ fn run_ensure_model(model: String, tx: mpsc::Sender<Result<(), String>>) {
         let rt = match tokio::runtime::Runtime::new() {
             Ok(r) => r,
             Err(e) => {
-                let _ = child.kill();
-                let _ = tx.send(Err(format!("Tokio-Runtime: {e}")));
+                        let _ = tx.send(Err(format!("Tokio-Runtime: {e}")));
                 return;
             }
         };
@@ -1061,7 +1060,6 @@ fn run_ensure_model(model: String, tx: mpsc::Sender<Result<(), String>>) {
             let client = WhisperClient::new(port);
             client.ensure_model(&model).await
         });
-        let _ = child.kill();
         let _ = tx.send(result);
     });
 }
