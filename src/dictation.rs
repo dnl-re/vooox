@@ -198,7 +198,7 @@ impl Dictation {
         glib::timeout_add_local(Duration::from_millis(200), move || {
             if let Some(updates) = &pending {
                 match updates.try_recv() {
-                    Ok(Update::Finished(Ok(text))) => dictation.panel.set_transcript(&text),
+                    Ok(Update::Finished(Ok(text))) => dictation.panel.set_preview(&text),
                     Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
                     _ => {}
                 }

@@ -37,6 +37,15 @@ window.dictation-window { background: transparent; }
     border: 1px solid rgba(255, 255, 255, 0.08);
     color: #dddddd;
 }
+.icon-transcript-preview {
+    color: #f5f5f5;
+    background-color: rgba(22, 22, 24, 0.68);
+    border-radius: 12px;
+    padding: 7px 12px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+    font-size: 13px;
+    font-style: italic;
+}
 .pill-dot {
     color: #ff4444;
     font-size: 16px;
@@ -67,6 +76,9 @@ window.dictation-window { background: transparent; }
 
 const PILL_W: i32 = 150;
 const PILL_H: i32 = 40;
+const PREVIEW_WIDTH: i32 = 400;
+const PREVIEW_HORIZONTAL_PADDING: i32 = 24;
+const PREVIEW_LINES: usize = 3;
 const WIN_W: i32 = 480;
 const WIN_H: i32 = 260;
 const WAVE_BARS: usize = 14;
@@ -83,7 +95,8 @@ pub struct DictationPanel {
     text_view: TextView,
     toast_label: Label,
     // icon-mode (pill) children
-    pill_layout: GtkBox,
+    icon_layout: GtkBox,
+    icon_preview: Label,
     pill_dot: Label,
     pill_waveform: DrawingArea,
     pill_phase: Rc<Cell<PillPhase>>,
@@ -141,14 +154,25 @@ impl DictationPanel {
         let waveform = build_waveform_area(Rc::clone(&level_history), Rc::clone(&pill_phase));
         let pill_dot = build_pill_dot();
         let pill_timer = build_pill_timer();
-        let pill_layout = build_pill_layout(&pill_dot, &waveform, &pill_timer);
+        // Prototype: keep a short, readable tail of the live transcript above the pill.
+        let icon_preview = Label::builder()
+            .css_classes(["icon-transcript-preview"])
+            .halign(gtk4::Align::Center)
+            .xalign(0.0)
+            .width_request(PREVIEW_WIDTH)
+            .visible(false)
+            .build();
+        let icon_layout = GtkBox::new(Orientation::Vertical, 6);
+        icon_layout.set_halign(gtk4::Align::Center);
+        icon_layout.append(&icon_preview);
+        icon_layout.append(&build_pill_layout(&pill_dot, &waveform, &pill_timer));
 
         // ── window ────────────────────────────────────────────────────────
         let outer = GtkBox::new(Orientation::Vertical, 0);
         outer.append(&window_layout);
-        outer.append(&pill_layout);
+        outer.append(&icon_layout);
         let window = build_window(app, initial_mode, &outer);
-        set_initial_layout_visibility(initial_mode, &window_layout, &pill_layout);
+        set_initial_layout_visibility(initial_mode, &window_layout, &icon_layout);
 
         // ── actions, gestures, lifecycle ──────────────────────────────────
         let (mode_action, model_action) = wire_kebab_actions(&window, &cmd_tx, initial_mode);
@@ -175,7 +199,8 @@ impl DictationPanel {
             level_bar,
             text_view,
             toast_label,
-            pill_layout,
+            icon_layout,
+            icon_preview,
             pill_dot,
             pill_waveform: waveform,
             pill_phase,
@@ -229,13 +254,13 @@ impl DictationPanel {
 
         match mode {
             PanelMode::Window => {
-                self.pill_layout.set_visible(false);
+                self.icon_layout.set_visible(false);
                 self.window_layout.set_visible(true);
                 self.window.set_default_size(WIN_W, WIN_H);
             }
             PanelMode::Icon => {
                 self.window_layout.set_visible(false);
-                self.pill_layout.set_visible(true);
+                self.icon_layout.set_visible(true);
                 self.window.set_default_size(PILL_W, PILL_H);
                 self.set_pill_dot_state(PillDot::Recording);
                 self.pill_phase.set(PillPhase::Recording);
@@ -253,6 +278,7 @@ impl DictationPanel {
     }
 
     pub fn show_recording(&self, device: &cpal::Device) {
+        self.icon_preview.set_visible(false);
         if let Some(id) = self.timer_source.borrow_mut().take() {
             id.remove();
         }
@@ -273,7 +299,7 @@ impl DictationPanel {
                 *self.base_text.borrow_mut() = String::new();
             }
         } else {
-            // Icon mode: text never shown here, base is empty so set_transcript works
+            // Icon mode starts each transcript without a previous text prefix.
             self.text_view.buffer().set_text("");
             *self.base_text.borrow_mut() = String::new();
         }
@@ -412,6 +438,15 @@ impl DictationPanel {
         buf.text(&buf.start_iter(), &buf.end_iter(), false).into()
     }
 
+    pub fn set_preview(&self, text: &str) {
+        self.set_transcript(text);
+        let text = text.trim();
+        let layout = self.icon_preview.create_pango_layout(Some(text));
+        let preview = last_preview_lines(text, &layout);
+        self.icon_preview.set_text(&preview);
+        self.icon_preview.set_visible(!preview.is_empty());
+    }
+
     pub fn set_transcript(&self, text: &str) {
         let base = self.base_text.borrow();
         let full = format!("{}{}", *base, text);
@@ -433,6 +468,7 @@ impl DictationPanel {
     }
 
     pub fn finish(&self, full_text: &str, cfg: &Config, history: Rc<RefCell<History>>) {
+        self.icon_preview.set_visible(false);
         self.status_label.set_text("○ Bereit");
         self.status_label.remove_css_class("status-proc");
         self.status_label.remove_css_class("status-rec");
@@ -783,6 +819,25 @@ fn build_window_layout(header: &GtkBox, scroll: &ScrolledWindow, toast: &Label) 
     layout
 }
 
+fn last_preview_lines(text: &str, layout: &gtk4::pango::Layout) -> String {
+    use gtk4::pango::{WrapMode, SCALE};
+
+    layout.set_width((PREVIEW_WIDTH - PREVIEW_HORIZONTAL_PADDING) * SCALE);
+    layout.set_wrap(WrapMode::WordChar);
+    let lines = layout.lines_readonly();
+
+    // Preserve Pango's wrapped lines explicitly. Ellipsizing from the start
+    // can otherwise keep only the final line of an overflowing label.
+    lines[lines.len().saturating_sub(PREVIEW_LINES)..]
+        .iter()
+        .map(|line| {
+            let start = line.start_index() as usize;
+            text[start..start + line.length() as usize].trim_end()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn build_pill_dot() -> Label {
     let dot = Label::new(Some("●"));
     dot.add_css_class("pill-dot");
@@ -867,13 +922,13 @@ fn build_window(app: &Application, mode: PanelMode, child: &GtkBox) -> Applicati
     win
 }
 
-fn set_initial_layout_visibility(mode: PanelMode, window_layout: &GtkBox, pill_layout: &GtkBox) {
+fn set_initial_layout_visibility(mode: PanelMode, window_layout: &GtkBox, icon_layout: &GtkBox) {
     let (window_visible, pill_visible) = match mode {
         PanelMode::Window => (true, false),
         PanelMode::Icon => (false, true),
     };
     window_layout.set_visible(window_visible);
-    pill_layout.set_visible(pill_visible);
+    icon_layout.set_visible(pill_visible);
 }
 
 // ─── action wiring ──────────────────────────────────────────────────────────
