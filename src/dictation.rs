@@ -1,8 +1,8 @@
 use crate::audio::{self, Recorder};
 use crate::config::Config;
 use crate::dictation_panel::DictationPanel;
-use crate::history::History;
-use crate::transcription::{Update, Worker};
+use crate::history::{self, History, HistoryEntry};
+use crate::transcription::{Transcript, Worker};
 use crate::tray::{self, VoooxTray};
 use crossbeam_channel::{Receiver, TryRecvError};
 use gtk4::gio::prelude::ApplicationExt;
@@ -24,7 +24,7 @@ enum Activity {
 struct Recording {
     recorder: Recorder,
     language: String,
-    preview: glib::SourceId,
+    preview: Option<glib::SourceId>,
 }
 
 pub struct Dictation {
@@ -80,7 +80,6 @@ impl Dictation {
 
     fn load_model(self: &Rc<Self>, config: Config, persist: bool) {
         self.activity.set(Activity::Loading);
-        self.panel.set_model_loading();
         if let Some(tray) = &self.tray {
             tray::set_loading(tray, true);
         }
@@ -90,7 +89,6 @@ impl Dictation {
             match updates.try_recv() {
                 Ok(selection) => {
                     let active = selection.active_model;
-                    dictation.panel.set_active_model(active.as_deref());
                     if let Some(tray) = &dictation.tray {
                         tray::set_model(tray, active.clone());
                     }
@@ -114,7 +112,6 @@ impl Dictation {
                 Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
                 Err(TryRecvError::Disconnected) => {
                     dictation.activity.set(Activity::Unavailable);
-                    dictation.panel.set_active_model(None);
                     if let Some(tray) = &dictation.tray {
                         tray::set_model(tray, None);
                     }
@@ -154,7 +151,7 @@ impl Dictation {
                 if let Some(tray) = &self.tray {
                     tray::set_recording(tray, true);
                 }
-                let preview = self.start_preview();
+                let preview = config.show_preview.then(|| self.start_preview());
                 self.recording.replace(Some(Recording {
                     recorder,
                     language: config.language.clone(),
@@ -169,9 +166,11 @@ impl Dictation {
         let Some(recording) = self.recording.borrow_mut().take() else {
             return;
         };
-        recording.preview.remove();
-        let config = self.config.borrow().clone();
-        self.panel.arm_auto_paste(config.auto_paste);
+        if let Some(preview) = recording.preview {
+            preview.remove();
+        }
+        let mut config = self.config.borrow().clone();
+        config.language = recording.language;
         self.activity.set(Activity::Processing);
         self.panel.show_processing();
         if let Some(tray) = &self.tray {
@@ -182,18 +181,18 @@ impl Dictation {
         let channels = recording.recorder.channels;
         let samples = recording.recorder.stop_and_take();
         let wav = mono_wav(&samples, sample_rate, channels);
-        let updates = self.worker.transcribe(wav, recording.language, false);
+        let updates = self.worker.transcribe(wav, config.language.clone());
         self.show_final_result(updates, config);
     }
 
     fn start_preview(self: &Rc<Self>) -> glib::SourceId {
         let dictation = Rc::clone(self);
-        let mut pending: Option<Receiver<Update>> = None;
+        let mut pending: Option<Receiver<Transcript>> = None;
         let mut last_sample_count = 0;
         glib::timeout_add_local(Duration::from_millis(200), move || {
             if let Some(updates) = &pending {
                 match updates.try_recv() {
-                    Ok(Update::Finished(Ok(text))) => dictation.panel.set_preview(&text),
+                    Ok(Ok(text)) => dictation.panel.set_preview(&text),
                     Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
                     _ => {}
                 }
@@ -208,55 +207,37 @@ impl Dictation {
                     let (samples, rate, channels) = recorder.peek_samples();
                     last_sample_count = samples.len();
                     let wav = mono_wav(&samples, rate, channels);
-                    pending = Some(dictation.worker.transcribe(
-                        wav,
-                        recording.language.clone(),
-                        true,
-                    ));
+                    pending = Some(dictation.worker.transcribe(wav, recording.language.clone()));
                 }
             }
             glib::ControlFlow::Continue
         })
     }
 
-    fn show_final_result(self: &Rc<Self>, updates: Receiver<Update>, config: Config) {
+    fn show_final_result(self: &Rc<Self>, updates: Receiver<Transcript>, config: Config) {
         let dictation = Rc::clone(self);
-        let mut first_segment = true;
         glib::timeout_add_local(Duration::from_millis(50), move || {
-            let result = loop {
-                match updates.try_recv() {
-                    Ok(Update::Segment(text)) if first_segment => {
-                        first_segment = false;
-                        dictation.panel.set_transcript(&text);
-                    }
-                    Ok(Update::Segment(text)) => dictation.panel.append_segment(&text),
-                    Ok(Update::Finished(result)) => break result,
-                    Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                    Err(TryRecvError::Disconnected) => {
-                        break Err("Der Transkriptionsdienst wurde beendet.".into())
-                    }
+            let result = match updates.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => {
+                    Err("Der Transkriptionsdienst wurde beendet.".into())
                 }
             };
+            let text = result.unwrap_or_else(|error| {
+                dictation.report_error(&error);
+                String::new()
+            });
 
-            let text = match result {
-                Ok(text) if text.is_empty() => {
-                    dictation.panel.set_transcript("");
-                    String::new()
-                }
-                Ok(text) => {
-                    if first_segment {
-                        dictation.panel.set_transcript(&text);
-                    }
-                    dictation.panel.text_view_text()
-                }
-                Err(error) => {
-                    dictation.report_error(&error);
-                    String::new()
-                }
-            };
-            dictation
-                .panel
-                .finish(&text, &config, Rc::clone(&dictation.history));
+            dictation.panel.finish(&text, config.auto_paste);
+            if !text.is_empty() {
+                dictation.history.borrow_mut().push(HistoryEntry {
+                    text,
+                    timestamp: history::now_rfc3339(),
+                    model: config.model.clone(),
+                    language: config.language.clone(),
+                });
+            }
             dictation.activity.set(Activity::Idle);
             glib::ControlFlow::Break
         });

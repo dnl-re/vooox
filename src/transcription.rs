@@ -82,10 +82,7 @@ pub struct Selection {
     pub error: Option<String>,
 }
 
-pub enum Update {
-    Segment(String),
-    Finished(Result<String, String>),
-}
+pub type Transcript = Result<String, String>;
 
 enum Request {
     Shutdown(Sender<()>),
@@ -97,8 +94,7 @@ enum Request {
     Transcribe {
         wav: Vec<u8>,
         language: String,
-        preview: bool,
-        reply: Sender<Update>,
+        reply: Sender<Transcript>,
     },
 }
 
@@ -145,12 +141,11 @@ impl Worker {
         updates
     }
 
-    pub fn transcribe(&self, wav: Vec<u8>, language: String, preview: bool) -> Receiver<Update> {
+    pub fn transcribe(&self, wav: Vec<u8>, language: String) -> Receiver<Transcript> {
         let (reply, updates) = unbounded();
         let _ = self.0.send(Request::Transcribe {
             wav,
             language,
-            preview,
             reply,
         });
         updates
@@ -178,22 +173,13 @@ async fn handle_request(active: &mut Option<(Config, Engine)>, request: Request)
         Request::Transcribe {
             wav,
             language,
-            preview,
             reply,
         } => {
             let result = match active {
-                Some((_, engine)) => {
-                    engine
-                        .transcribe(wav, &language, |text| {
-                            if !preview {
-                                let _ = reply.send(Update::Segment(text));
-                            }
-                        })
-                        .await
-                }
+                Some((_, engine)) => engine.transcribe(wav, &language, |_| {}).await,
                 None => Err("Kein Transkriptionsmodell aktiv".into()),
             };
-            let _ = reply.send(Update::Finished(result));
+            let _ = reply.send(result);
         }
     }
 }

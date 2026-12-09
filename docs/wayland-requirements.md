@@ -104,15 +104,11 @@ Mono, WAV-Kodierung für den Sidecar. Keine Änderung gegenüber heute.
 
 ### Overlay / Panel
 
-**FR-6 — Zwei Panel-Modi.** `window` (480×260, Statuszeile, Timer, Pegelbalken,
-editierbarer Transkript-Textbereich, Toast-Zeile) und `icon` (150×40 Pill mit
-pulsierendem Punkt, 14-Balken-Waveform, mm:ss-Timer). Umschaltbar über Tray-Menü und
-Panel-Menü, persistiert in der Config.
+**FR-6 — Aufnahme-Overlay.** Kompaktes Icon mit pulsierendem Punkt,
+14-Balken-Waveform und mm:ss-Timer.
 
 **FR-7 — Panel-Platzierung.** Overlay als Layer-Surface auf Layer `overlay`, Anchor
-fest auf unten mittig mit 48 px Abstand, auf dem Monitor mit Tastaturfokus. Umgesetzt mit `gtk4-layer-shell` 0.8.1 auf der bestehenden
-GTK4-Widget-Struktur — die Widgets selbst bleiben unverändert, nur der Fenstertyp
-ändert sich.
+fest auf unten mittig mit 48 px Abstand, auf dem Monitor mit Tastaturfokus. Umgesetzt mit `gtk4-layer-shell`.
 **Entfällt:** Positionierung neben dem Mauszeiger und das
 Merken der Position pro Monitor (`window_state.json`). Wayland kennt weder eine
 globale Cursor-Abfrage noch clientseitiges Fensterpositionieren.
@@ -120,8 +116,7 @@ globale Cursor-Abfrage noch clientseitiges Fensterpositionieren.
 **FR-8 — Kein Fokusklau.** Layer-Surface mit `keyboard-interactivity = none` im
 Aufnahme- und Verarbeitungszustand. Die App nimmt dem Zielfenster nie den Fokus, damit
 die bisherige Rückgabe-Choreografie (`active_window_id` → `focus_window` →
-`raise_window`) ersatzlos entfällt. Für den Window-Modus mit editierbarem Transkript
-wird `on-demand` gesetzt, sobald der User ins Textfeld klickt.
+`raise_window`) ersatzlos entfällt.
 
 **FR-9 — Zustandsanzeige.** Drei sichtbar unterscheidbare Zustände mit den heutigen
 Farben: Aufnahme (rot, pulsierend), Verarbeitung (orange, wandernde Sinuswelle),
@@ -134,12 +129,15 @@ Die Verarbeitungsanimation ist mindestens 600 ms sichtbar, auch wenn Whisper sch
 meldet seinen Port über `VOOOX_PORT=XXXX` auf stdout, wird beim App-Shutdown per SIGTERM
 beendet. Unverändert.
 
-**FR-11 — Live-Vorschau.** Während der Aufnahme wird alle 200 ms geprüft, ob mindestens
-3 Sekunden neues Audio vorliegen; falls ja, wird der bisherige Puffer transkribiert und
-als Vorschau ins Panel geschrieben. Höchstens eine Anfrage gleichzeitig in Flight.
+**FR-11 — Live-Vorschau.** Wenn die Vorschau aktiv ist, wird der bisherige
+Audiopuffer nach mindestens 3 Sekunden neuem Audio transkribiert. Über dem
+Aufnahme-Icon erscheinen die letzten drei Zeilen. Es läuft höchstens eine
+Vorschauanfrage gleichzeitig. Die Vorschau ist standardmäßig aktiv und in den
+allgemeinen Einstellungen abschaltbar.
 
-**FR-12 — Finale Transkription.** Nach Aufnahmeende wird das vollständige WAV gesendet;
-Segmente werden im 50-ms-Takt gepollt und inkrementell ins Panel gestreamt.
+**FR-12 — Finale Transkription.** Nach Aufnahmeende wird die vollständige
+Aufnahme transkribiert. Das Ergebnis wird für Verlauf, Zwischenablage und
+automatisches Einfügen verwendet.
 
 **FR-13 — Modellverwaltung.** Sechs Modelle (`tiny`, `base`, `small`, `medium`,
 `large-v2`, `large-v3`) mit Größen- und Downloaddauer-Anzeige; explizites Herunterladen
@@ -191,9 +189,9 @@ und fügt den vorherigen Inhalt ein.
 
 ### Umgebung
 
-**FR-20 — Tray-Icon.** StatusNotifierItem via ksni mit Menü: Einstellungen,
-Diktierfenster, Verlauf, Modus-Umschaltung, Beenden. Icon wechselt bei Aufnahme.
-Unverändert; auf GNOME weiterhin AppIndicator-Extension nötig.
+**FR-20 — Tray-Icon.** StatusNotifierItem via ksni mit Menü für Aufnahme, Einstellungen, Verlauf,
+Modellwahl und Beenden. Das Icon wechselt bei Aufnahme. Auf GNOME ist die
+AppIndicator-Extension nötig.
 
 **FR-21 — Setup-Wizard.** Beim ersten Start: Systemprüfung, venv-Installation,
 GPU-Angebot, initiale Modellauswahl. Anzupassen sind die geprüften Voraussetzungen:

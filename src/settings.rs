@@ -732,6 +732,16 @@ fn build_general_tab(config: Rc<RefCell<Config>>) -> GtkBox {
     }
     vbox.append(&autostart_btn);
 
+    let preview_btn = CheckButton::with_label("Transkriptionsvorschau während der Aufnahme anzeigen");
+    preview_btn.set_active(config.borrow().show_preview);
+    {
+        let cfg = Rc::clone(&config);
+        preview_btn.connect_toggled(move |btn| {
+            cfg.borrow_mut().show_preview = btn.is_active();
+        });
+    }
+    vbox.append(&preview_btn);
+
     vbox.append(&Separator::new(Orientation::Horizontal));
 
     let paste_lbl = Label::new(Some("Automatisches Einfügen"));

@@ -1,4 +1,3 @@
-use crate::config::PanelMode;
 use crate::models;
 use crossbeam_channel::Sender;
 use ksni::blocking::{Handle, TrayMethods};
@@ -8,18 +7,14 @@ use ksni::{menu, MenuItem, Tray};
 pub enum AppCommand {
     Toggle,
     OpenSettings,
-    ShowPanel,
     OpenHistory,
-    HidePanel,
     SetModel(String),
-    SetPanelMode(PanelMode),
     Quit,
 }
 
 pub(crate) struct VoooxTray {
     tx: Sender<AppCommand>,
     recording: bool,
-    panel_mode: PanelMode,
     model: Option<String>,
     loading: bool,
     downloaded: Vec<&'static str>,
@@ -76,7 +71,6 @@ impl Tray for VoooxTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let mode = self.panel_mode;
         vec![
             MenuItem::Standard(menu::StandardItem {
                 label: if self.recording {
@@ -98,13 +92,6 @@ impl Tray for VoooxTray {
                 ..Default::default()
             }),
             MenuItem::Standard(menu::StandardItem {
-                label: "Diktierfenster".into(),
-                activate: Box::new(|t: &mut Self| {
-                    let _ = t.tx.send(AppCommand::ShowPanel);
-                }),
-                ..Default::default()
-            }),
-            MenuItem::Standard(menu::StandardItem {
                 label: "Verlauf".into(),
                 activate: Box::new(|t: &mut Self| {
                     let _ = t.tx.send(AppCommand::OpenHistory);
@@ -112,28 +99,6 @@ impl Tray for VoooxTray {
                 ..Default::default()
             }),
             self.model_menu(),
-            MenuItem::SubMenu(menu::SubMenu {
-                label: "Modus".into(),
-                submenu: vec![
-                    MenuItem::Checkmark(menu::CheckmarkItem {
-                        label: "Diktierfenster".into(),
-                        checked: mode == PanelMode::Window,
-                        activate: Box::new(|t: &mut Self| {
-                            let _ = t.tx.send(AppCommand::SetPanelMode(PanelMode::Window));
-                        }),
-                        ..Default::default()
-                    }),
-                    MenuItem::Checkmark(menu::CheckmarkItem {
-                        label: "Nur Icon".into(),
-                        checked: mode == PanelMode::Icon,
-                        activate: Box::new(|t: &mut Self| {
-                            let _ = t.tx.send(AppCommand::SetPanelMode(PanelMode::Icon));
-                        }),
-                        ..Default::default()
-                    }),
-                ],
-                ..Default::default()
-            }),
             MenuItem::Separator,
             MenuItem::Standard(menu::StandardItem {
                 label: "Beenden".into(),
@@ -146,11 +111,10 @@ impl Tray for VoooxTray {
     }
 }
 
-pub fn spawn_tray(tx: Sender<AppCommand>, initial_mode: PanelMode) -> Option<Handle<VoooxTray>> {
+pub fn spawn_tray(tx: Sender<AppCommand>) -> Option<Handle<VoooxTray>> {
     let tray = VoooxTray {
         tx,
         recording: false,
-        panel_mode: initial_mode,
         model: None,
         loading: true,
         downloaded: models::downloaded(),
@@ -169,10 +133,6 @@ pub fn spawn_tray(tx: Sender<AppCommand>, initial_mode: PanelMode) -> Option<Han
 
 pub fn set_recording(handle: &Handle<VoooxTray>, recording: bool) {
     handle.update(|t| t.recording = recording);
-}
-
-pub fn set_panel_mode(handle: &Handle<VoooxTray>, mode: PanelMode) {
-    handle.update(|t| t.panel_mode = mode);
 }
 
 pub fn set_loading(handle: &Handle<VoooxTray>, loading: bool) {

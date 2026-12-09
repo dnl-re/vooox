@@ -121,7 +121,7 @@ fn main() -> glib::ExitCode {
         } else if wants_toggle {
             app.activate_action("toggle", None);
         } else {
-            app.activate_action("show-panel", None);
+            app.activate_action("settings", None);
         }
         glib::ExitCode::SUCCESS
     });
@@ -135,11 +135,11 @@ fn build_ui(app: &Application) {
     let config = Rc::new(RefCell::new(Config::load()));
 
     let (tray_tx, tray_rx) = bounded::<AppCommand>(8);
-    let tray_handle = tray::spawn_tray(tray_tx.clone(), config.borrow().panel_mode);
+    let tray_handle = tray::spawn_tray(tray_tx.clone());
     let history = Rc::new(RefCell::new(History::load()));
-    let panel = Rc::new(DictationPanel::new(app, tray_tx.clone(), Rc::clone(&config)));
+    let panel = Rc::new(DictationPanel::new(app));
     let dictation = match dictation::Dictation::new(
-        app, Rc::clone(&panel), Rc::clone(&history), Rc::clone(&config), tray_handle.clone(),
+        app, panel, Rc::clone(&history), Rc::clone(&config), tray_handle.clone(),
     ) {
         Ok(dictation) => dictation,
         Err(error) => {
@@ -147,65 +147,30 @@ fn build_ui(app: &Application) {
             return;
         }
     };
-    let toggle = {
-        let dictation = Rc::clone(&dictation);
-        Rc::new(move || dictation.toggle())
-    };
+    let toggle_action = gio::SimpleAction::new("toggle", None);
+    let dictation_for_toggle = Rc::clone(&dictation);
+    toggle_action.connect_activate(move |_, _| dictation_for_toggle.toggle());
+    app.add_action(&toggle_action);
+
+    let settings_action = gio::SimpleAction::new("settings", None);
+    let app_ref = app.downgrade();
+    settings_action.connect_activate(move |_, _| {
+        if let Some(app) = app_ref.upgrade() {
+            settings::SettingsWindow::new(&app, Rc::clone(&config), tray_tx.clone()).show();
+        }
+    });
+    app.add_action(&settings_action);
 
     {
-        let toggle_action = gio::SimpleAction::new("toggle", None);
-        let t = Rc::clone(&toggle);
-        toggle_action.connect_activate(move |_, _| t());
-        app.add_action(&toggle_action);
-
-        let show_action = gio::SimpleAction::new("show-panel", None);
-        let panel_for_show = Rc::clone(&panel);
-        show_action.connect_activate(move |_, _| panel_for_show.present());
-        app.add_action(&show_action);
-    }
-
-    {
-        let panel = Rc::clone(&panel);
-        let config = Rc::clone(&config);
-        let history = Rc::clone(&history);
-        let tray_handle = tray_handle.clone();
         let app_clone = app.clone();
-        let toggle = Rc::clone(&toggle);
-
         glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
             while let Ok(cmd) = tray_rx.try_recv() {
                 match cmd {
-                    AppCommand::OpenSettings => {
-                        settings::SettingsWindow::new(&app_clone, Rc::clone(&config), tray_tx.clone())
-                            .show();
-                    }
-                    AppCommand::ShowPanel => {
-                        panel.present();
-                    }
+                    AppCommand::OpenSettings => app_clone.activate_action("settings", None),
                     AppCommand::OpenHistory => {
                         history_window::open(&app_clone, Rc::clone(&history));
                     }
-                    AppCommand::HidePanel => {
-                        panel.hide();
-                    }
-                    AppCommand::Toggle => {
-                        toggle();
-                    }
-                    AppCommand::SetPanelMode(m) => {
-                        {
-                            let mut cfg = config.borrow_mut();
-                            if cfg.panel_mode != m {
-                                cfg.panel_mode = m;
-                                if let Err(e) = cfg.save() {
-                                    eprintln!("[config] save: {e}");
-                                }
-                            }
-                        }
-                        panel.apply_mode(m);
-                        if let Some(ref h) = tray_handle {
-                            tray::set_panel_mode(h, m);
-                        }
-                    }
+                    AppCommand::Toggle => dictation.toggle(),
                     AppCommand::SetModel(model) => dictation.select_model(model),
                     AppCommand::Quit => app_clone.quit(),
                 }
@@ -215,26 +180,24 @@ fn build_ui(app: &Application) {
         });
     }
 
-    // Refresh cached menus after downloads or when a GGUF is copied in manually.
-    let mut downloaded = models::downloaded();
-    panel.refresh_model_menu(&downloaded);
-    let model_refresh = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
-        let current = models::downloaded();
-        if current != downloaded {
-            panel.refresh_model_menu(&current);
-            if let Some(tray) = &tray_handle {
-                tray::set_downloaded(tray, current.clone());
+    // Refresh the tray after downloads or when a GGUF is copied in manually.
+    if let Some(tray) = tray_handle {
+        let mut downloaded = models::downloaded();
+        let model_refresh = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+            let current = models::downloaded();
+            if current != downloaded {
+                tray::set_downloaded(&tray, current.clone());
+                downloaded = current;
             }
-            downloaded = current;
-        }
-        glib::ControlFlow::Continue
-    });
-    let model_refresh = Cell::new(Some(model_refresh));
-    app.connect_shutdown(move |_| {
-        if let Some(source) = model_refresh.take() {
-            source.remove();
-        }
-    });
+            glib::ControlFlow::Continue
+        });
+        let model_refresh = Cell::new(Some(model_refresh));
+        app.connect_shutdown(move |_| {
+            if let Some(source) = model_refresh.take() {
+                source.remove();
+            }
+        });
+    }
 
     let hold = Cell::new(Some(app.hold()));
     app.connect_shutdown(move |_| drop(hold.take()));

@@ -9,8 +9,8 @@ pub struct Config {
     pub model: String,
     pub language: String,
     pub autostart: bool,
-    #[serde(default)]
-    pub panel_mode: PanelMode,
+    #[serde(default = "preview_enabled_by_default")]
+    pub show_preview: bool,
     #[serde(default)]
     pub auto_paste: bool,
     #[serde(default)]
@@ -19,34 +19,8 @@ pub struct Config {
     pub force_cpu: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum PanelMode {
-    Window,
-    Icon,
-}
-
-impl Default for PanelMode {
-    fn default() -> Self {
-        PanelMode::Window
-    }
-}
-
-impl PanelMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            PanelMode::Window => "window",
-            PanelMode::Icon => "icon",
-        }
-    }
-
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "window" => Some(PanelMode::Window),
-            "icon" => Some(PanelMode::Icon),
-            _ => None,
-        }
-    }
+fn preview_enabled_by_default() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -56,7 +30,7 @@ impl Default for Config {
             model: "small".into(),
             language: "de".into(),
             autostart: false,
-            panel_mode: PanelMode::Window,
+            show_preview: preview_enabled_by_default(),
             auto_paste: false,
             setup_completed: false,
             force_cpu: false,
@@ -132,14 +106,13 @@ impl Config {
         }
         Ok(())
     }
-
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
     use crate::ENV_LOCK;
+    use std::env;
 
     fn with_temp_config<F: FnOnce()>(f: F) {
         let _lock = ENV_LOCK.lock().unwrap();
@@ -168,6 +141,37 @@ mod tests {
         with_temp_config(|| {
             let cfg = Config::load();
             assert_eq!(cfg.model, Config::default().model);
+            assert!(cfg.show_preview);
+        });
+    }
+
+    #[test]
+    fn legacy_config_enables_preview_and_can_save_it_disabled() {
+        with_temp_config(|| {
+            fs::create_dir_all(dirs_path()).unwrap();
+            fs::write(
+                config_path(),
+                r#"
+model = "cohere-transcribe-2-q8_0"
+language = "de"
+autostart = false
+panel_mode = "window"
+auto_paste = true
+"#,
+            )
+            .unwrap();
+
+            let mut cfg = Config::load();
+            assert!(cfg.show_preview);
+            assert!(cfg.auto_paste);
+            assert_eq!(cfg.model, "cohere-transcribe-2-q8_0");
+
+            cfg.show_preview = false;
+            cfg.save().unwrap();
+            assert!(!Config::load().show_preview);
+            assert!(!fs::read_to_string(config_path())
+                .unwrap()
+                .contains("panel_mode"));
         });
     }
 

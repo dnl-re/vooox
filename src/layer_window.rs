@@ -28,14 +28,3 @@ pub fn init_overlay(window: &ApplicationWindow) {
 
     window.set_keyboard_mode(KeyboardMode::None);
 }
-
-/// Icon mode never needs the keyboard; window mode has an editable transcript,
-/// so it accepts focus once the user actually clicks into it.
-pub fn set_editable(window: &ApplicationWindow, editable: bool) {
-    let mode = if editable {
-        KeyboardMode::OnDemand
-    } else {
-        KeyboardMode::None
-    };
-    window.set_keyboard_mode(mode);
-}
