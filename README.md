@@ -12,7 +12,7 @@ Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sp
 - **faster-whisper** (CTranslate2) als Engine — CPU oder optional CUDA-GPU
 - **CrispASR** für Cohere Transcribe 2 und Nano als lokale GGUF-Modelle
 - **Modellwechsel** per Tray, Diktierfenster oder Einstellungen
-- **Whisper-Vorschau** während der Aufnahme und segmentweise Ausgabe nach dem Stopp
+- **Transkriptionsvorschau** während der Aufnahme für Whisper und CrispASR
 - **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore
 - **Text-Injection** über eine virtuelle Tastatur auf `/dev/uinput` — kein Root, kein Daemon
 - **Zwischenablage über `wlr-data-control`** (`wl-copy`), funktioniert ohne Fenster-Fokus
@@ -135,7 +135,7 @@ startet vooox doppelt:
 2. Lege eine oder beide Q8_0-Dateien unter `$XDG_DATA_HOME/vooox/models/` ab. Wenn `XDG_DATA_HOME` nicht gesetzt ist, verwende `~/.local/share/vooox/models/`.
    - [Transcribe 2 · `cohere-transcribe-2-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/blob/main/cohere-transcribe-2-q8_0.gguf)
    - [Transcribe 2 Nano · `cohere-transcribe-2-nano-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/blob/main/cohere-transcribe-2-nano-q8_0.gguf)
-3. Wähle das Modell im Tray unter **Modell**. Vooox übernimmt die Auswahl, sobald der lokale Server bereit ist. Die Cohere-Transkription erscheint nach dem Aufnahmeende. Die Vorschau während der Aufnahme ist bei Whisper verfügbar.
+3. Wähle das Modell im Tray unter **Modell**. Vooox übernimmt die Auswahl, sobald der lokale Server bereit ist. Während der Aufnahme zeigt Vooox eine regelmäßig aktualisierte Vorschau. Nach dem Aufnahmeende wird die vollständige Aufnahme erneut transkribiert.
 
 Beispiel für einen Test mit dem entpackten Binary und einer WAV-Datei aus dem Repo:
 

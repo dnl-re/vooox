@@ -1,6 +1,5 @@
 use crate::audio::{self, Recorder};
 use crate::config::Config;
-use crate::crispasr;
 use crate::dictation_panel::DictationPanel;
 use crate::history::History;
 use crate::transcription::{Update, Worker};
@@ -25,7 +24,7 @@ enum Activity {
 struct Recording {
     recorder: Recorder,
     language: String,
-    preview: Option<glib::SourceId>,
+    preview: glib::SourceId,
 }
 
 pub struct Dictation {
@@ -155,9 +154,7 @@ impl Dictation {
                 if let Some(tray) = &self.tray {
                     tray::set_recording(tray, true);
                 }
-                let preview = crispasr::model(&config.model)
-                    .is_none()
-                    .then(|| self.start_preview());
+                let preview = self.start_preview();
                 self.recording.replace(Some(Recording {
                     recorder,
                     language: config.language.clone(),
@@ -172,9 +169,7 @@ impl Dictation {
         let Some(recording) = self.recording.borrow_mut().take() else {
             return;
         };
-        if let Some(source) = recording.preview {
-            source.remove();
-        }
+        recording.preview.remove();
         let config = self.config.borrow().clone();
         self.panel.arm_auto_paste(config.auto_paste);
         self.activity.set(Activity::Processing);
