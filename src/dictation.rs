@@ -6,6 +6,7 @@ use crate::history::History;
 use crate::transcription::{Update, Worker};
 use crate::tray::{self, VoooxTray};
 use crossbeam_channel::{Receiver, TryRecvError};
+use gtk4::gio::prelude::ApplicationExt;
 use gtk4::Application;
 use ksni::blocking::Handle;
 use std::cell::{Cell, RefCell};
@@ -56,6 +57,8 @@ impl Dictation {
             activity: Cell::new(Activity::Unavailable),
             recording: RefCell::new(None),
         });
+        let worker = dictation.worker.clone();
+        app.connect_shutdown(move |_| worker.shutdown());
         let config = dictation.config.borrow().clone();
         dictation.load_model(config, false);
         Ok(dictation)

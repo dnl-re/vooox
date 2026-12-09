@@ -6,8 +6,9 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::time::Duration;
 
 pub struct Engine {
-    client: Client,
+    // Stop the server before dropping its scratch directory.
     _child: ManagedChild,
+    client: Client,
     model: String,
     language: String,
 }
@@ -87,6 +88,7 @@ pub enum Update {
 }
 
 enum Request {
+    Shutdown(Sender<()>),
     Select {
         config: Config,
         prepare: bool,
@@ -124,6 +126,15 @@ impl Worker {
         Ok(Self(sender))
     }
 
+    pub fn shutdown(&self) {
+        let (reply, completed) = unbounded();
+        if self.0.send(Request::Shutdown(reply)).is_ok() {
+            // An active transcription may take longer. Linux still stops the
+            // child when Vooox exits if the worker has not become idle yet.
+            let _ = completed.recv_timeout(Duration::from_secs(1));
+        }
+    }
+
     pub fn select(&self, config: Config, prepare: bool) -> Receiver<Selection> {
         let (reply, updates) = unbounded();
         let _ = self.0.send(Request::Select {
@@ -148,6 +159,10 @@ impl Worker {
 
 async fn handle_request(active: &mut Option<(Config, Engine)>, request: Request) {
     match request {
+        Request::Shutdown(reply) => {
+            drop(active.take());
+            let _ = reply.send(());
+        }
         Request::Select {
             config,
             prepare,

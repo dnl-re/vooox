@@ -26,7 +26,6 @@ evdev = "0.13"
 gtk4-layer-shell = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart"] }
 
-[dev-dependencies]
 tempfile = "3"
 
 [profile.release]

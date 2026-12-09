@@ -56,6 +56,7 @@ pub struct CrispClient {
     http: reqwest::Client,
     url: String,
     token: String,
+    scratch: tempfile::TempDir,
 }
 
 impl CrispClient {
@@ -85,10 +86,17 @@ impl CrispClient {
             .connect_timeout(Duration::from_secs(2))
             .build()
             .map_err(|e| e.to_string())?;
+        // CrispASR decodes HTTP uploads through files. Give it a private,
+        // writable directory for the lifetime of this server.
+        let scratch = tempfile::Builder::new()
+            .prefix("vooox-crispasr-")
+            .tempdir()
+            .map_err(|e| format!("Temporäres CrispASR-Verzeichnis: {e}"))?;
         let client = Self {
             http,
             url: format!("http://127.0.0.1:{port}"),
             token,
+            scratch: scratch,
         };
 
         let binary = std::env::var_os("VOOOX_CRISPASR").unwrap_or_else(|| "crispasr".into());
@@ -98,7 +106,8 @@ impl CrispClient {
             .arg(port.to_string())
             .arg("-m")
             .arg(model)
-            .env("CRISPASR_API_KEYS", &client.token);
+            .env("CRISPASR_API_KEYS", &client.token)
+            .env("CRISPASR_SCRATCH_DIR", client.scratch.path());
         if force_cpu {
             command.arg("--no-gpu");
         }
