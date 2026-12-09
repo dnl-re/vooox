@@ -10,7 +10,9 @@ Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sp
 
 - **Toggle-Aufnahme** über ein Tastenkürzel des Compositors (`vooox --toggle`)
 - **faster-whisper** (CTranslate2) als Engine — CPU oder optional CUDA-GPU
-- **Streaming**: Segmente erscheinen im Overlay sobald Whisper sie liefert
+- **CrispASR** für Cohere Transcribe 2 und Nano als lokale GGUF-Modelle
+- **Modellwechsel** per Tray, Diktierfenster oder Einstellungen
+- **Whisper-Vorschau** während der Aufnahme und segmentweise Ausgabe nach dem Stopp
 - **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore
 - **Text-Injection** über eine virtuelle Tastatur auf `/dev/uinput` — kein Root, kein Daemon
 - **Zwischenablage über `wlr-data-control`** (`wl-copy`), funktioniert ohne Fenster-Fokus
@@ -28,16 +30,17 @@ Rust-Binary (vooox)
 ├── Audio-Thread       — cpal-Mikrofon-Capture
 ├── layer_window.rs    — Layer-Shell-Overlay, unten mittig verankert
 ├── paste.rs           — uinput-Tastatur + Zielfenster über niri-IPC
-└── WhisperClient      — WebSocket zum Python-Sidecar
-
-Python-Sidecar (whisper_server/server.py)
-└── WebSocket-Server   — faster-whisper, streamt Segmente
+└── ASR-Thread         — startet den gewählten lokalen Prozess
+    ├── faster-whisper — WebSocket zum Python-Sidecar, liefert Segmente
+    └── CrispASR       — HTTP auf Loopback, liefert das fertige Transkript
 ```
 
 Config: `~/.config/vooox/config.toml`
 Verlauf: `~/.local/share/vooox/history.jsonl`
 venv: `~/.local/share/vooox/venv/`
-Modelle: `~/.cache/huggingface/hub/`
+Whisper-Modelle: `~/.cache/huggingface/hub/`
+
+CrispASR-Modelle: `$XDG_DATA_HOME/vooox/models/` (Standard `~/.local/share/vooox/models/`)
 
 ## Installation
 
@@ -126,9 +129,25 @@ startet vooox doppelt:
 | `large-v2`| 3 GB    | GPU |
 | `large-v3`| 3 GB    | GPU, beste Qualität |
 
-## GPU-Beschleunigung (optional)
+### Cohere Transcribe 2 mit CrispASR
 
-Erkennt automatisch NVIDIA-GPUs mit Treiber ≥ 525. Installiert dann `nvidia-cublas-cu12` und `nvidia-cudnn-cu12` in das vooox-eigene venv — kein systemweiter CUDA-Toolkit-Install nötig. Umschaltbar über Settings → Whisper.
+1. Lade [CrispASR v0.8.57](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.57) für Linux herunter und entpacke das Archiv samt Bibliotheken. Wähle je nach System den CUDA- oder CPU-Build. Vooox findet `crispasr` im `PATH` oder über `VOOOX_CRISPASR` mit dem absoluten Pfad zum entpackten Binary.
+2. Lege eine oder beide Q8_0-Dateien unter `$XDG_DATA_HOME/vooox/models/` ab. Wenn `XDG_DATA_HOME` nicht gesetzt ist, verwende `~/.local/share/vooox/models/`.
+   - [Transcribe 2 · `cohere-transcribe-2-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/blob/main/cohere-transcribe-2-q8_0.gguf)
+   - [Transcribe 2 Nano · `cohere-transcribe-2-nano-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/blob/main/cohere-transcribe-2-nano-q8_0.gguf)
+3. Wähle das Modell im Tray unter **Modell**. Vooox übernimmt die Auswahl, sobald der lokale Server bereit ist. Die Cohere-Transkription erscheint nach dem Aufnahmeende. Die Vorschau während der Aufnahme ist bei Whisper verfügbar.
+
+Beispiel für einen Test mit dem entpackten Binary und einer WAV-Datei aus dem Repo:
+
+```fish
+env VOOOX_CRISPASR=/absoluter/pfad/zu/crispasr ./target/debug/vooox --test-pipeline tests/fixtures/hello_de.wav cohere-transcribe-2-q8_0
+```
+
+Der Test speichert die Modellauswahl nicht. Für die GUI startest du dasselbe Vooox-Binary mit `VOOOX_CRISPASR` ohne `--test-pipeline`. Beende vorher eine eventuell laufende Vooox-Instanz, damit der Aufruf das neue Binary startet.
+
+## GPU-Beschleunigung für faster-whisper (optional)
+
+Erkennt automatisch NVIDIA-GPUs mit Treiber ≥ 525. Installiert dann `nvidia-cublas-cu12` und `nvidia-cudnn-cu12` in das vooox-eigene venv — kein systemweiter CUDA-Toolkit-Install nötig. Umschaltbar über **Einstellungen → Modelle**.
 
 Der Sidecar lädt diese Bibliotheken beim Start selbst per `RTLD_GLOBAL` nach: CTranslate2
 sucht sie über `dlopen` nach Soname, die pip-Wheels legen sie aber unter
@@ -142,8 +161,8 @@ python3 -m pytest whisper_server/tests/test_server.py -q          # Sidecar-Test
 ./target/debug/vooox --test-pipeline tests/fixtures/hello_de.wav  # Headless-E2E
 ```
 
-Der Headless-Test braucht weder Wayland noch ein Display; das Modell wählt er über
-`$VOOOX_MODEL` (Default `small`).
+Der Headless-Test läuft ohne Wayland. Er verwendet das in Vooox gespeicherte Modell.
+Das optionale Argument nach der WAV-Datei hat Vorrang vor `VOOOX_MODEL` und der gespeicherten Auswahl.
 
 ## AppImage bauen
 

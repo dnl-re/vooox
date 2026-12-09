@@ -47,8 +47,14 @@ async fn run_test_pipeline_async(wav_path: &str, model: Option<&str>) -> i32 {
         }
     };
     let mut config = Config::load();
-    if let Some(model) = model {
-        config.model = model.to_string();
+    if let Some(model) = model.map(str::to_owned).or_else(|| std::env::var("VOOOX_MODEL").ok()) {
+        config.model = model;
+    }
+    if let Ok(language) = std::env::var("VOOOX_LANGUAGE") {
+        config.language = language;
+    }
+    if let Ok(force_cpu) = std::env::var("VOOOX_FORCE_CPU") {
+        config.force_cpu = !matches!(force_cpu.trim(), "" | "0" | "false" | "False");
     }
     let mut engine = match transcription::Engine::start(&config).await {
         Ok(engine) => engine,
