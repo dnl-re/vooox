@@ -32,6 +32,7 @@ pub struct Dictation {
     panel: Rc<DictationPanel>,
     history: Rc<RefCell<History>>,
     config: Rc<RefCell<Config>>,
+    active_model: Rc<RefCell<Option<String>>>,
     tray: Option<Handle<VoooxTray>>,
     worker: Worker,
     activity: Cell<Activity>,
@@ -44,6 +45,7 @@ impl Dictation {
         panel: Rc<DictationPanel>,
         history: Rc<RefCell<History>>,
         config: Rc<RefCell<Config>>,
+        active_model: Rc<RefCell<Option<String>>>,
         tray: Option<Handle<VoooxTray>>,
     ) -> Result<Rc<Self>, String> {
         let dictation = Rc::new(Self {
@@ -51,6 +53,7 @@ impl Dictation {
             panel,
             history,
             config,
+            active_model,
             tray,
             worker: Worker::spawn()?,
             activity: Cell::new(Activity::Unavailable),
@@ -70,7 +73,7 @@ impl Dictation {
     ) {
         match self.activity.get() {
             Activity::Unavailable => {}
-            Activity::Idle if self.config.borrow().model == model => {
+            Activity::Idle if self.active_model.borrow().as_deref() == Some(model.as_str()) => {
                 if let Some(reply) = reply {
                     let _ = reply.send(Ok(()));
                 }
@@ -112,6 +115,7 @@ impl Dictation {
             match updates.try_recv() {
                 Ok(selection) => {
                     let active = selection.active_model;
+                    *dictation.active_model.borrow_mut() = active.clone();
                     if let Some(tray) = &dictation.tray {
                         tray::set_model(tray, active.clone());
                     }
@@ -144,6 +148,7 @@ impl Dictation {
                 Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
                 Err(TryRecvError::Disconnected) => {
                     dictation.activity.set(Activity::Unavailable);
+                    *dictation.active_model.borrow_mut() = None;
                     if let Some(tray) = &dictation.tray {
                         tray::set_model(tray, None);
                     }

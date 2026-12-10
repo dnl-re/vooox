@@ -135,12 +135,14 @@ fn main() -> glib::ExitCode {
 fn build_ui(app: &Application) {
     let config = Rc::new(RefCell::new(Config::load()));
 
+    let active_model = Rc::new(RefCell::new(None));
+
     let (tray_tx, tray_rx) = bounded::<AppCommand>(8);
     let tray_handle = tray::spawn_tray(tray_tx.clone());
     let history = Rc::new(RefCell::new(History::load()));
     let panel = Rc::new(DictationPanel::new(app));
     let dictation = match dictation::Dictation::new(
-        app, panel, Rc::clone(&history), Rc::clone(&config), tray_handle.clone(),
+        app, panel, Rc::clone(&history), Rc::clone(&config), Rc::clone(&active_model), tray_handle.clone(),
     ) {
         Ok(dictation) => dictation,
         Err(error) => {
@@ -155,22 +157,24 @@ fn build_ui(app: &Application) {
 
     let config_for_settings = Rc::clone(&config);
     let commands_for_settings = tray_tx.clone();
+    let active_for_settings = Rc::clone(&active_model);
     let settings_action = gio::SimpleAction::new("settings", None);
     let app_ref = app.downgrade();
     settings_action.connect_activate(move |_, _| {
         if let Some(app) = app_ref.upgrade() {
-            settings::SettingsWindow::new(&app, Rc::clone(&config), tray_tx.clone(), false).show();
+            settings::SettingsWindow::new(&app, Rc::clone(&config), Rc::clone(&active_for_settings), tray_tx.clone(), false).show();
         }
     });
     app.add_action(&settings_action);
 
+    let active_for_models = Rc::clone(&active_model);
     let model_settings = gio::SimpleAction::new("model-settings", None);
     let app_ref = app.downgrade();
     let config_for_models = Rc::clone(&config_for_settings);
     let commands_for_models = commands_for_settings.clone();
     model_settings.connect_activate(move |_, _| {
         if let Some(app) = app_ref.upgrade() {
-            settings::SettingsWindow::new(&app, Rc::clone(&config_for_models), commands_for_models.clone(), true).show();
+            settings::SettingsWindow::new(&app, Rc::clone(&config_for_models), Rc::clone(&active_for_models), commands_for_models.clone(), true).show();
         }
     });
     app.add_action(&model_settings);

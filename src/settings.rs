@@ -21,7 +21,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(app: &Application, config: Rc<RefCell<Config>>, commands: Sender<AppCommand>, show_models: bool) -> Self {
+    pub fn new(app: &Application, config: Rc<RefCell<Config>>, active_model: Rc<RefCell<Option<String>>>, commands: Sender<AppCommand>, show_models: bool) -> Self {
         let window = ApplicationWindow::builder()
             .application(app)
             .title("vooox — Einstellungen")
@@ -39,7 +39,7 @@ impl SettingsWindow {
             Some(&Label::new(Some("Mikrofon"))),
         );
         notebook.append_page(
-            &build_model_tab(Rc::clone(&config), commands),
+            &build_model_tab(Rc::clone(&config), active_model, commands),
             Some(&Label::new(Some("Modelle"))),
         );
         notebook.append_page(
@@ -268,9 +268,19 @@ fn activate_model(
     });
 }
 
+fn model_action(active: bool, downloaded: bool, needs_runtime: bool) -> (&'static str, bool) {
+    if active {
+        ("Aktiv", false)
+    } else if downloaded && !needs_runtime {
+        ("Modell verwenden", true)
+    } else {
+        ("Herunterladen und verwenden", true)
+    }
+}
+
 // ── Modell-Tab ───────────────────────────────────────────────────────────
 
-fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) -> GtkBox {
+fn build_model_tab(config: Rc<RefCell<Config>>, active_model: Rc<RefCell<Option<String>>>, commands: Sender<AppCommand>) -> GtkBox {
     let vbox = GtkBox::new(Orientation::Vertical, 10);
     vbox.set_margin_top(12);
     vbox.set_margin_start(12);
@@ -310,12 +320,12 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
         let activate_btn = activate_btn.clone();
         let delete_btn = delete_btn.clone();
         let model_combo = model_combo.clone();
-        let config = Rc::clone(&config);
+        let active_model = Rc::clone(&active_model);
         move || {
             let Some(id) = model_combo.active_id() else { return };
             let downloaded = models::downloaded().contains(&id.as_str());
-            let active = config.borrow().model == id.as_str() && downloaded;
-            status_lbl.set_text(if active { "Ausgewählt" } else if downloaded {
+            let active = active_model.borrow().as_deref() == Some(id.as_str());
+            status_lbl.set_text(if active { "Aktiv" } else if downloaded {
                 "Heruntergeladen"
             } else {
                 "Nicht heruntergeladen"
@@ -327,16 +337,32 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
             }
             let needs_runtime = crispasr::model(&id).is_some()
                 && !model_install::runtime_binary().is_file();
-            activate_btn.set_label(if downloaded && !needs_runtime {
-                "Modell verwenden"
-            } else {
-                "Herunterladen und verwenden"
-            });
-            activate_btn.set_sensitive(true);
+            let (label, enabled) = model_action(active, downloaded, needs_runtime);
+            activate_btn.set_label(label);
+            activate_btn.set_sensitive(enabled);
             delete_btn.set_sensitive(downloaded && !active);
         }
     };
     refresh_state();
+
+    {
+        let widget = vbox.downgrade();
+        let spinner = spinner.downgrade();
+        let active_model = Rc::clone(&active_model);
+        let refresh_state = refresh_state.clone();
+        let mut last_active = active_model.borrow().clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            let (Some(_widget), Some(spinner)) = (widget.upgrade(), spinner.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            let current = active_model.borrow().clone();
+            if current != last_active && !spinner.is_visible() {
+                last_active = current;
+                refresh_state();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
 
     {
         let refresh_state = refresh_state.clone();
@@ -427,10 +453,10 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
         let model_combo = model_combo.clone();
         let status_lbl = status_lbl.clone();
         let refresh_state = refresh_state.clone();
-        let config = Rc::clone(&config);
+        let active_model = Rc::clone(&active_model);
         delete_btn.connect_clicked(move |_| {
             let Some(id) = model_combo.active_id() else { return };
-            if config.borrow().model == id.as_str() {
+            if active_model.borrow().as_deref() == Some(id.as_str()) {
                 status_lbl.set_text("Aktiviere zuerst ein anderes Modell.");
                 return;
             }
@@ -836,4 +862,18 @@ fn build_general_tab(config: Rc<RefCell<Config>>) -> GtkBox {
     vbox.append(&paste_btn);
 
     vbox
+}
+
+
+#[cfg(test)]
+mod model_action_tests {
+    use super::model_action;
+
+    #[test]
+    fn only_a_loaded_model_is_marked_active() {
+        assert_eq!(model_action(true, true, false), ("Aktiv", false));
+        assert_eq!(model_action(false, true, false), ("Modell verwenden", true));
+        assert_eq!(model_action(false, false, false), ("Herunterladen und verwenden", true));
+        assert_eq!(model_action(false, true, true), ("Herunterladen und verwenden", true));
+    }
 }
