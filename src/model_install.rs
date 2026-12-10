@@ -150,3 +150,55 @@ fn download(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn download_checks_content_before_success() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        std::fs::write(&source, b"hello").unwrap();
+        let url = format!("file://{}", source.display());
+        let target = directory.path().join("target");
+        let (progress, _) = mpsc::channel();
+
+        download(
+            &url,
+            &target,
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            5,
+            "Test",
+            &progress,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"hello");
+        assert!(download(&url, &target, "wrong", 5, "Test", &progress).is_err());
+    }
+    #[test]
+    #[ignore]
+    fn real_installation_of_nano_model() {
+        let _lock = crate::ENV_LOCK.lock().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_DATA_HOME", data.path());
+        let model = crate::crispasr::model("cohere-transcribe-2-nano-q8_0").unwrap();
+        let (progress, _updates) = mpsc::channel();
+        install(model, &progress).unwrap();
+        assert_eq!(std::fs::metadata(model.path()).unwrap().len(), model.size);
+        assert!(runtime_binary().is_file());
+        let mut config = crate::config::Config::default();
+        config.model = model.id.into();
+        config.force_cpu = true;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let mut engine = crate::transcription::Engine::start(&config).await.unwrap();
+            let audio = std::fs::read("tests/fixtures/hello_de.wav").unwrap();
+            let text = engine.transcribe(audio, "de", |_| {}).await.unwrap();
+            assert!(!text.trim().is_empty());
+        });
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+
+}

@@ -63,22 +63,45 @@ impl Dictation {
         Ok(dictation)
     }
 
-    pub fn select_model(self: &Rc<Self>, model: String) {
+    pub fn select_model(
+        self: &Rc<Self>,
+        model: String,
+        reply: Option<crossbeam_channel::Sender<Result<(), String>>>,
+    ) {
         match self.activity.get() {
             Activity::Unavailable => {}
-            Activity::Idle if self.config.borrow().model == model => return,
+            Activity::Idle if self.config.borrow().model == model => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(()));
+                }
+                return;
+            }
             Activity::Idle => {}
             _ => {
-                self.report_error("Ein Modellwechsel ist möglich, sobald das Diktat fertig ist.");
+                let error = "Ein Modellwechsel ist möglich, sobald das Diktat fertig ist.";
+                if let Some(reply) = reply {
+                    let _ = reply.send(Err(error.into()));
+                } else {
+                    self.report_error(error);
+                }
                 return;
             }
         }
         let mut config = self.config.borrow().clone();
         config.model = model;
-        self.load_model(config, true);
+        self.load_model_with_reply(config, true, reply);
     }
 
     fn load_model(self: &Rc<Self>, config: Config, persist: bool) {
+        self.load_model_with_reply(config, persist, None);
+    }
+
+    fn load_model_with_reply(
+        self: &Rc<Self>,
+        config: Config,
+        persist: bool,
+        reply: Option<crossbeam_channel::Sender<Result<(), String>>>,
+    ) {
         self.activity.set(Activity::Loading);
         if let Some(tray) = &self.tray {
             tray::set_loading(tray, true);
@@ -97,8 +120,12 @@ impl Dictation {
                     } else {
                         Activity::Unavailable
                     });
-                    if let Some(error) = selection.error {
-                        dictation.report_error(&error);
+                    if let Some(error) = selection.error.clone() {
+                        if let Some(reply) = &reply {
+                            let _ = reply.send(Err(error));
+                        } else {
+                            dictation.report_error(&error);
+                        }
                     } else if let Some(model) = active.filter(|_| persist) {
                         let mut config = dictation.config.borrow_mut();
                         config.model = model;
@@ -108,6 +135,11 @@ impl Dictation {
                             ));
                         }
                     }
+                    if selection.error.is_none() {
+                        if let Some(reply) = &reply {
+                            let _ = reply.send(Ok(()));
+                        }
+                    }
                 }
                 Err(TryRecvError::Empty) => return glib::ControlFlow::Continue,
                 Err(TryRecvError::Disconnected) => {
@@ -115,7 +147,11 @@ impl Dictation {
                     if let Some(tray) = &dictation.tray {
                         tray::set_model(tray, None);
                     }
-                    dictation.report_error("Der Transkriptionsdienst wurde beendet.");
+                    if let Some(reply) = &reply {
+                        let _ = reply.send(Err("Der Transkriptionsdienst wurde beendet.".into()));
+                    } else {
+                        dictation.report_error("Der Transkriptionsdienst wurde beendet.");
+                    }
                 }
             }
             glib::ControlFlow::Break

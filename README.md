@@ -131,11 +131,9 @@ startet vooox doppelt:
 
 ### Cohere Transcribe 2 mit CrispASR
 
-1. Lade [CrispASR v0.8.57](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.57) für Linux herunter und entpacke das Archiv samt Bibliotheken. Wähle je nach System den CUDA- oder CPU-Build. Vooox findet `crispasr` im `PATH` oder über `VOOOX_CRISPASR` mit dem absoluten Pfad zum entpackten Binary.
-2. Lege eine oder beide Q8_0-Dateien unter `$XDG_DATA_HOME/vooox/models/` ab. Wenn `XDG_DATA_HOME` nicht gesetzt ist, verwende `~/.local/share/vooox/models/`.
-   - [Transcribe 2 · `cohere-transcribe-2-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/blob/main/cohere-transcribe-2-q8_0.gguf)
-   - [Transcribe 2 Nano · `cohere-transcribe-2-nano-q8_0.gguf`](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/blob/main/cohere-transcribe-2-nano-q8_0.gguf)
-3. Wähle das Modell im Tray unter **Modell**. Vooox übernimmt die Auswahl, sobald der lokale Server bereit ist. Wenn die Vorschau aktiv ist, aktualisiert Vooox sie während der Aufnahme regelmäßig. Nach dem Aufnahmeende wird die vollständige Aufnahme erneut transkribiert.
+1. Öffne **Einstellungen → Modelle** und wähle Cohere Transcribe 2 oder Nano.
+2. Klicke **Herunterladen und verwenden**. Vooox lädt die getestete CrispASR-CUDA-Laufzeit und das gewählte Modell herunter, prüft beide und speichert sie dauerhaft unter `$XDG_DATA_HOME/vooox/` (standardmäßig `~/.local/share/vooox/`).
+3. Nach erfolgreicher Einrichtung wird das Modell aktiviert. Ein bereits heruntergeladenes Modell lässt sich über **Modell verwenden** oder im Tray aktivieren. Wenn die Vorschau aktiv ist, aktualisiert Vooox sie während der Aufnahme regelmäßig. Nach dem Aufnahmeende wird die vollständige Aufnahme erneut transkribiert.
 
 Beispiel für einen Test mit dem entpackten Binary und einer WAV-Datei aus dem Repo:
 

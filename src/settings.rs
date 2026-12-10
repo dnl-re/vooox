@@ -1,6 +1,6 @@
 use crate::audio;
 use crate::config::Config;
-use crate::{crispasr, gpu, models, sidecar};
+use crate::{crispasr, gpu, model_install, models, sidecar};
 use crate::tray::AppCommand;
 use crossbeam_channel::Sender;
 use crate::whisper_client::WhisperClient;
@@ -21,7 +21,7 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(app: &Application, config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) -> Self {
+    pub fn new(app: &Application, config: Rc<RefCell<Config>>, commands: Sender<AppCommand>, show_models: bool) -> Self {
         let window = ApplicationWindow::builder()
             .application(app)
             .title("vooox — Einstellungen")
@@ -46,6 +46,10 @@ impl SettingsWindow {
             &build_shortcut_tab(),
             Some(&Label::new(Some("Tastenkürzel"))),
         );
+
+        if show_models {
+            notebook.set_current_page(Some(2));
+        }
 
         let save_btn = Button::with_label("Speichern & schließen");
         {
@@ -221,6 +225,49 @@ fn build_microphone_tab(window: &ApplicationWindow, config: Rc<RefCell<Config>>)
     vbox
 }
 
+fn activate_model(
+    id: String,
+    commands: &Sender<AppCommand>,
+    combo: &ComboBoxText,
+    activate: &Button,
+    delete: &Button,
+    spinner: &Spinner,
+    status: &Label,
+    refresh: impl Fn() + 'static,
+) {
+    let (reply, updates) = crossbeam_channel::bounded(1);
+    if commands.try_send(AppCommand::SetModel(id, Some(reply))).is_err() {
+        status.set_text("Modellwechsel konnte nicht gestartet werden.");
+        return;
+    }
+    combo.set_sensitive(false);
+    activate.set_sensitive(false);
+    delete.set_sensitive(false);
+    spinner.set_visible(true);
+    spinner.start();
+    status.set_text("Modell wird aktiviert …");
+
+    let combo = combo.clone();
+    let spinner = spinner.clone();
+    let status = status.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+        let result = match updates.try_recv() {
+            Ok(result) => result,
+            Err(crossbeam_channel::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+            Err(crossbeam_channel::TryRecvError::Disconnected) => Err("Modellwechsel wurde abgebrochen.".into()),
+        };
+        spinner.stop();
+        spinner.set_visible(false);
+        combo.set_sensitive(true);
+        refresh();
+        match result {
+            Ok(()) => status.set_text("Modell aktiv."),
+            Err(error) => status.set_text(&format!("Aktivierung fehlgeschlagen: {error}")),
+        }
+        glib::ControlFlow::Break
+    });
+}
+
 // ── Modell-Tab ───────────────────────────────────────────────────────────
 
 fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) -> GtkBox {
@@ -247,45 +294,46 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
     size_lbl.set_xalign(0.0);
     size_lbl.set_wrap(true);
 
-    let activate_btn = Button::with_label("Modell aktivieren");
-    let download_btn = Button::with_label("Modell herunterladen");
+    let activate_btn = Button::with_label("Modell verwenden");
     let delete_btn = Button::with_label("Modell löschen");
     let spinner = Spinner::new();
     spinner.set_visible(false);
 
     let action_row = GtkBox::new(Orientation::Horizontal, 8);
     action_row.append(&activate_btn);
-    action_row.append(&download_btn);
     action_row.append(&delete_btn);
     action_row.append(&spinner);
 
     let refresh_state = {
         let status_lbl = status_lbl.clone();
         let size_lbl = size_lbl.clone();
-        let download_btn = download_btn.clone();
+        let activate_btn = activate_btn.clone();
         let delete_btn = delete_btn.clone();
         let model_combo = model_combo.clone();
+        let config = Rc::clone(&config);
         move || {
             let Some(id) = model_combo.active_id() else { return };
-            let id = id.to_string();
-            if let Some(model) = crispasr::model(&id) {
-                let path = model.path();
-                status_lbl.set_text(if path.is_file() { "GGUF-Datei vorhanden" } else { "GGUF-Datei fehlt" });
-                size_lbl.set_text(&path.display().to_string());
-                download_btn.set_sensitive(false);
-                delete_btn.set_sensitive(false);
-                return;
-            }
-            size_lbl.set_text(&format!("Größe: {}", whisper_models::size_label(&id)));
-            if whisper_models::is_downloaded(&id) {
-                status_lbl.set_markup("Status: <b>✓ heruntergeladen</b>");
-                download_btn.set_sensitive(false);
-                delete_btn.set_sensitive(true);
+            let downloaded = models::downloaded().contains(&id.as_str());
+            let active = config.borrow().model == id.as_str() && downloaded;
+            status_lbl.set_text(if active { "Ausgewählt" } else if downloaded {
+                "Heruntergeladen"
             } else {
-                status_lbl.set_markup("Status: <b>✗ nicht vorhanden</b>");
-                download_btn.set_sensitive(true);
-                delete_btn.set_sensitive(false);
+                "Nicht heruntergeladen"
+            });
+            if let Some(model) = crispasr::model(&id) {
+                size_lbl.set_text(&format!("Größe: {:.2} GB", model.size as f64 / 1_000_000_000.0));
+            } else {
+                size_lbl.set_text(&format!("Größe: {}", whisper_models::size_label(&id)));
             }
+            let needs_runtime = crispasr::model(&id).is_some()
+                && !model_install::runtime_binary().is_file();
+            activate_btn.set_label(if downloaded && !needs_runtime {
+                "Modell verwenden"
+            } else {
+                "Herunterladen und verwenden"
+            });
+            activate_btn.set_sensitive(true);
+            delete_btn.set_sensitive(downloaded && !active);
         }
     };
     refresh_state();
@@ -293,72 +341,84 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
     {
         let refresh_state = refresh_state.clone();
         model_combo.connect_changed(move |_| refresh_state());
-        let model_combo = model_combo.clone();
-        activate_btn.connect_clicked(move |_| {
-            if let Some(model) = model_combo.active_id() {
-                let _ = commands.try_send(AppCommand::SetModel(model.to_string()));
-            }
-        });
     }
 
     {
-        let spinner = spinner.clone();
-        let download_btn = download_btn.clone();
+        let model_combo = model_combo.clone();
+        let activate_btn = activate_btn.clone();
         let delete_btn = delete_btn.clone();
         let status_lbl = status_lbl.clone();
-        let model_combo = model_combo.clone();
+        let spinner = spinner.clone();
         let refresh_state = refresh_state.clone();
-        download_btn.connect_clicked(move |btn| {
-            let Some(id) = model_combo.active_id() else { return };
-            let id = id.to_string();
-            btn.set_sensitive(false);
+        let commands = commands.clone();
+        activate_btn.clone().connect_clicked(move |_| {
+            let Some(id) = model_combo.active_id().map(|id| id.to_string()) else { return };
+            let requires_runtime = crispasr::model(&id).is_some()
+                && !model_install::runtime_binary().is_file();
+            if models::downloaded().contains(&id.as_str()) && !requires_runtime {
+                activate_model(id, &commands, &model_combo, &activate_btn, &delete_btn, &spinner, &status_lbl, refresh_state.clone());
+                return;
+            }
+
+            activate_btn.set_sensitive(false);
             delete_btn.set_sensitive(false);
             model_combo.set_sensitive(false);
             spinner.set_visible(true);
             spinner.start();
-            status_lbl.set_text(&format!(
-                "Lade {id} herunter — kann ein paar Minuten dauern…"
-            ));
+            status_lbl.set_text("Download wird vorbereitet …");
 
-            let (tx, rx) = mpsc::channel::<Result<(), String>>();
-            let id_clone = id.clone();
+            let (tx, rx) = mpsc::channel::<model_install::Progress>();
+            let download_id = id.clone();
             std::thread::spawn(move || {
-                let rt = match tokio::runtime::Runtime::new() {
-                    Ok(r) => r,
-                    Err(e) => {
-                        let _ = tx.send(Err(format!("Tokio-Runtime: {e}")));
-                        return;
+                let result = if let Some(model) = crispasr::model(&download_id) {
+                    model_install::install(model, &tx)
+                } else {
+                    let _ = tx.send(model_install::Progress::Preparing("Whisper-Modell wird heruntergeladen …"));
+                    match tokio::runtime::Runtime::new() {
+                        Ok(runtime) => runtime.block_on(async {
+                            let (_child, port) = sidecar::spawn_whisper(Some(true))?;
+                            crate::whisper_client::wait_for_ready(port, 60).await?;
+                            WhisperClient::new(port).ensure_model(&download_id).await
+                        }),
+                        Err(error) => Err(format!("Download konnte nicht gestartet werden: {error}")),
                     }
                 };
-                let result = rt.block_on(async {
-                    // An isolated CPU downloader cannot replace the active model
-                    // or compete with the dictation backend for GPU memory.
-                    let (_child, port) = sidecar::spawn_whisper(Some(true))?;
-                    crate::whisper_client::wait_for_ready(port, 60).await?;
-                    WhisperClient::new(port).ensure_model(&id_clone).await
-                });
-                let _ = tx.send(result);
+                let _ = tx.send(model_install::Progress::Finished(result));
             });
 
-            let spinner = spinner.clone();
             let model_combo = model_combo.clone();
             let status_lbl = status_lbl.clone();
+            let spinner = spinner.clone();
+            let activate_btn = activate_btn.clone();
+            let delete_btn = delete_btn.clone();
             let refresh_state = refresh_state.clone();
-            glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-                let result = match rx.try_recv() {
-                    Ok(result) => result,
-                    Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                    Err(mpsc::TryRecvError::Disconnected) => Err("Download-Thread abgebrochen.".into()),
-                };
-                spinner.stop();
-                spinner.set_visible(false);
-                model_combo.set_sensitive(true);
-                refresh_state();
-                match result {
-                    Ok(()) => status_lbl.set_text("Download abgeschlossen."),
-                    Err(e) => status_lbl.set_text(&format!("Download fehlgeschlagen: {e}")),
+            let commands = commands.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+                while let Ok(update) = rx.try_recv() {
+                    match update {
+                        model_install::Progress::Downloading { name, bytes, total } => {
+                            status_lbl.set_text(&format!(
+                                "{name} wird heruntergeladen: {:.0} / {:.0} MB",
+                                bytes as f64 / 1_000_000.0, total as f64 / 1_000_000.0
+                            ));
+                        }
+                        model_install::Progress::Preparing(message) => status_lbl.set_text(message),
+                        model_install::Progress::Finished(result) => {
+                            spinner.stop();
+                            spinner.set_visible(false);
+                            model_combo.set_sensitive(true);
+                            refresh_state();
+                            match result {
+                                Ok(()) => {
+                                    activate_model(id.clone(), &commands, &model_combo, &activate_btn, &delete_btn, &spinner, &status_lbl, refresh_state.clone());
+                                }
+                                Err(error) => status_lbl.set_text(&format!("Einrichtung fehlgeschlagen: {error}")),
+                            }
+                            return glib::ControlFlow::Break;
+                        }
+                    }
                 }
-                glib::ControlFlow::Break
+                glib::ControlFlow::Continue
             });
         });
     }
@@ -374,11 +434,16 @@ fn build_model_tab(config: Rc<RefCell<Config>>, commands: Sender<AppCommand>) ->
                 status_lbl.set_text("Aktiviere zuerst ein anderes Modell.");
                 return;
             }
-            match whisper_models::delete_cache(&id) {
-                Ok(()) => status_lbl.set_markup("<b>✓ Modell gelöscht.</b>"),
-                Err(e) => status_lbl.set_text(&format!("✗ Löschen fehlgeschlagen: {e}")),
-            }
+            let result = if let Some(model) = crispasr::model(&id) {
+                std::fs::remove_file(model.path())
+            } else {
+                whisper_models::delete_cache(&id)
+            };
             refresh_state();
+            match result {
+                Ok(()) => status_lbl.set_text("Modell gelöscht."),
+                Err(error) => status_lbl.set_text(&format!("Löschen fehlgeschlagen: {error}")),
+            }
         });
     }
 

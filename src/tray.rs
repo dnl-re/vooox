@@ -8,7 +8,8 @@ pub enum AppCommand {
     Toggle,
     OpenSettings,
     OpenHistory,
-    SetModel(String),
+    SetModel(String, Option<Sender<Result<(), String>>>),
+    OpenModelSettings,
     Quit,
 }
 
@@ -29,7 +30,15 @@ impl VoooxTray {
                     checked: self.model.as_deref() == Some(id),
                     enabled: !self.recording && !self.loading,
                     activate: Box::new(move |tray: &mut Self| {
-                        let _ = tray.tx.try_send(AppCommand::SetModel(id.into()));
+                        let command = if tray.downloaded.contains(&id)
+                            && (crate::crispasr::model(id).is_none()
+                                || crate::model_install::runtime_binary().is_file())
+                        {
+                            AppCommand::SetModel(id.into(), None)
+                        } else {
+                            AppCommand::OpenModelSettings
+                        };
+                        let _ = tray.tx.try_send(command);
                     }),
                     ..Default::default()
                 })

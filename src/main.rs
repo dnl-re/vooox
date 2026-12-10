@@ -153,14 +153,27 @@ fn build_ui(app: &Application) {
     toggle_action.connect_activate(move |_, _| dictation_for_toggle.toggle());
     app.add_action(&toggle_action);
 
+    let config_for_settings = Rc::clone(&config);
+    let commands_for_settings = tray_tx.clone();
     let settings_action = gio::SimpleAction::new("settings", None);
     let app_ref = app.downgrade();
     settings_action.connect_activate(move |_, _| {
         if let Some(app) = app_ref.upgrade() {
-            settings::SettingsWindow::new(&app, Rc::clone(&config), tray_tx.clone()).show();
+            settings::SettingsWindow::new(&app, Rc::clone(&config), tray_tx.clone(), false).show();
         }
     });
     app.add_action(&settings_action);
+
+    let model_settings = gio::SimpleAction::new("model-settings", None);
+    let app_ref = app.downgrade();
+    let config_for_models = Rc::clone(&config_for_settings);
+    let commands_for_models = commands_for_settings.clone();
+    model_settings.connect_activate(move |_, _| {
+        if let Some(app) = app_ref.upgrade() {
+            settings::SettingsWindow::new(&app, Rc::clone(&config_for_models), commands_for_models.clone(), true).show();
+        }
+    });
+    app.add_action(&model_settings);
 
     {
         let app_clone = app.clone();
@@ -168,11 +181,14 @@ fn build_ui(app: &Application) {
             while let Ok(cmd) = tray_rx.try_recv() {
                 match cmd {
                     AppCommand::OpenSettings => app_clone.activate_action("settings", None),
+                    AppCommand::OpenModelSettings => {
+                        app_clone.activate_action("model-settings", None);
+                    }
                     AppCommand::OpenHistory => {
                         history_window::open(&app_clone, Rc::clone(&history));
                     }
                     AppCommand::Toggle => dictation.toggle(),
-                    AppCommand::SetModel(model) => dictation.select_model(model),
+                    AppCommand::SetModel(model, reply) => dictation.select_model(model, reply),
                     AppCommand::Quit => app_clone.quit(),
                 }
             }
