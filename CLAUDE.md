@@ -90,3 +90,7 @@ This follows whatever input device is set in the system sound settings.
 ```bash
 python3 tests/gen_fixtures.py   # requires espeak-ng
 ```
+
+## Release conventions
+
+Follow the release conventions in AGENTS.md.

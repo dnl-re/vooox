@@ -11,7 +11,7 @@
 # and pacman never has to carry multi-gigabyte model dependencies.
 
 pkgname=vooox
-pkgver=0.1.0.r72.9881ba2
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Local speech-to-text for Wayland — press a shortcut, speak, get text at the cursor"
 arch=('x86_64')
@@ -44,14 +44,16 @@ _srcdir() {
 }
 
 pkgver() {
-  local root; root="$(_srcdir)"
-  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1; then
-    printf '%s.r%s.%s' \
-      "$(awk -F'"' '/^version/ {print $2; exit}' "$root/Cargo.toml")" \
+  local root version
+  root="$(_srcdir)"
+  version="$(awk -F'"' '/^version/ {print $2; exit}' "$root/Cargo.toml")"
+  if git -C "$root" rev-parse --git-dir >/dev/null 2>&1 &&
+     ! git -C "$root" describe --exact-match --tags --match "v$version" HEAD >/dev/null 2>&1; then
+    printf '%s.r%s.%s' "$version" \
       "$(git -C "$root" rev-list --count HEAD)" \
       "$(git -C "$root" rev-parse --short HEAD)"
   else
-    awk -F'"' '/^version/ {print $2; exit}' "$root/Cargo.toml"
+    printf '%s' "$version"
   fi
 }
 

@@ -56,7 +56,7 @@ Der Pfad ist über Versionen hinweg stabil — Tastenkürzel und Autostart zeige
 und müssen bei einem Update nicht angefasst werden. Ein Upgrade ist erneut
 `makepkg -si`; `sudo pacman -R vooox` entfernt alles wieder.
 
-Die Paketversion enthält den Git-Stand (`0.1.0.r72.9881ba2`), `pacman -Qi vooox` zeigt
+Entwicklungspakete enthalten den Git-Stand (z. B. `0.2.0.r91.abcdef0`), `pacman -Qi vooox` zeigt
 also, welcher Commit installiert ist. Beim Bauen laufen die Unit-Tests mit.
 
 Nicht im Paket enthalten sind faster-whisper und die CUDA-Wheels: die installiert der
@@ -181,3 +181,24 @@ backlog board
 ## Lizenz
 
 MIT — siehe [LICENSE](LICENSE).
+
+
+## Versionen und Releases
+
+Nutzerrelevante Änderungen stehen in [CHANGELOG.md](CHANGELOG.md). Während der
+0.x-Entwicklung erhöhen Fehlerkorrekturen die Patch-Version und neue Funktionen
+oder größere Änderungen die Minor-Version. Inkompatible Änderungen werden im
+Changelog ausdrücklich beschrieben.
+
+Für ein Release:
+
+1. Version in `Cargo.toml` und `Cargo.lock` aktualisieren und den Abschnitt
+   „Noch nicht veröffentlicht“ im Changelog mit Version und Datum abschließen.
+2. Änderungen committen und den Commit mit `v<version>` taggen.
+3. Das Arch-Paket mit `makepkg` in `packaging/arch` bauen und die Tests
+   prüfen. Auf einem Release-Tag trägt das Paket die reine Release-Version.
+4. Eine SHA-256-Prüfsumme erstellen und Paket, Prüfsumme sowie Changelog-Auszug
+   im GitHub Release zum Tag veröffentlichen.
+
+Entwicklungspakete tragen zusätzlich Commit-Zahl und Hash. Releases werden nach
+der Veröffentlichung nicht nachträglich verändert.
