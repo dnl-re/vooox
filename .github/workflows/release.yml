@@ -1,0 +1,103 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build without publishing
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate version and extract release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import tomllib
+
+          tag = os.environ["RELEASE_TAG"]
+          if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
+              raise SystemExit(f"Invalid release tag: {tag}")
+
+          version = tag[1:]
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
+          if cargo["package"]["version"] != version:
+              raise SystemExit("Tag and Cargo.toml version do not match")
+
+          changelog = pathlib.Path("CHANGELOG.md").read_text()
+          heading = rf"^## {re.escape(version)}\s+[–-]\s+\d{{4}}-\d{{2}}-\d{{2}}\s*$"
+          match = re.search(heading, changelog, re.MULTILINE)
+          if not match:
+              raise SystemExit(f"Missing dated changelog section for {version}")
+          remaining = changelog[match.end():]
+          next_heading = re.search(r"^## ", remaining, re.MULTILINE)
+          notes = remaining[:next_heading.start()] if next_heading else remaining
+          if not notes.strip():
+              raise SystemExit(f"Empty changelog section for {version}")
+          pathlib.Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(notes.strip() + "\n")
+          PY
+
+      - name: Build and test Arch package
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          docker run --rm \
+            -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            archlinux:base-devel bash -euc '
+              pacman -Syu --noconfirm --needed git cargo gtk4 gtk4-layer-shell wl-clipboard python alsa-lib curl tar coreutils
+              groupadd --gid "$BUILD_GID" builder
+              useradd --uid "$BUILD_UID" --gid "$BUILD_GID" --create-home builder
+              su builder -s /bin/bash -c "cd /src/packaging/arch && makepkg --noconfirm"
+            '
+          package="packaging/arch/vooox-${RELEASE_TAG#v}-1-x86_64.pkg.tar.zst"
+          test -f "$package"
+          (
+            cd packaging/arch
+            sha256sum "$(basename "$package")" > "$(basename "$package").sha256"
+            sha256sum -c "$(basename "$package").sha256"
+          )
+
+      - name: Save package from manual test
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: arch-package-test
+          path: |
+            packaging/arch/*.pkg.tar.zst
+            packaging/arch/*.pkg.tar.zst.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          package="packaging/arch/vooox-${RELEASE_TAG#v}-1-x86_64.pkg.tar.zst"
+          gh release create "$RELEASE_TAG" "$package" "$package.sha256" \
+            --verify-tag --title "Vooox ${RELEASE_TAG#v}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

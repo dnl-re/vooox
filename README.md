@@ -195,10 +195,14 @@ Für ein Release:
 1. Version in `Cargo.toml` und `Cargo.lock` aktualisieren und den Abschnitt
    „Noch nicht veröffentlicht“ im Changelog mit Version und Datum abschließen.
 2. Änderungen committen und den Commit mit `v<version>` taggen.
-3. Das Arch-Paket mit `makepkg` in `packaging/arch` bauen und die Tests
-   prüfen. Auf einem Release-Tag trägt das Paket die reine Release-Version.
-4. Eine SHA-256-Prüfsumme erstellen und Paket, Prüfsumme sowie Changelog-Auszug
-   im GitHub Release zum Tag veröffentlichen.
+3. Commit und Tag nach GitHub pushen. Der Release-Workflow baut und testet das
+   Arch-Paket in einem Arch-Linux-Container und veröffentlicht es zusammen mit
+   SHA-256-Prüfsumme und Changelog-Auszug im GitHub Release.
+4. Den Workflow und die Release-Dateien auf GitHub prüfen.
+
+Der Workflow kann über **Actions → Build and publish release → Run workflow**
+mit einem bestehenden Versionstag ohne Veröffentlichung getestet werden. Das
+Testpaket ist danach als Workflow-Artefakt verfügbar.
 
 Entwicklungspakete tragen zusätzlich Commit-Zahl und Hash. Releases werden nach
 der Veröffentlichung nicht nachträglich verändert.
