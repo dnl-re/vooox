@@ -2,6 +2,14 @@
 
 ## Noch nicht veröffentlicht
 
+### Hinzugefügt
+
+- Nach einem Diktat zeigen Overlay und Verlauf die Wartezeit bis zur Übergabe an. Neue Verlaufseinträge speichern außerdem Aufnahmedauer und Verarbeitungszeiten.
+
+### Geändert
+
+- Auto-Paste sendet das Einfügekürzel direkt nach dem Kopieren, ohne die Abschlussanimation abzuwarten.
+
 ## 0.2.0 – 2026-12-10
 
 Erstes dokumentiertes Release von Vooox.

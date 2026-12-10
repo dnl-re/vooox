@@ -37,6 +37,8 @@ Rust-Binary (vooox)
 
 Config: `~/.config/vooox/config.toml`
 Verlauf: `~/.local/share/vooox/history.jsonl`
+
+Nach dem Diktat zeigen Overlay und Verlauf die Wartezeit ab Aufnahmestopp an. Sie endet mit dem Senden des Einfügekürzels oder beim reinen Kopieren mit der Übergabe an die Zwischenablage. Pro neuem Verlaufseintrag speichert Vooox lokal die Aufnahmedauer (`recording_ms`), die Zeit vom Stopp bis zum fertigen Text (`text_ready_ms`) und die Zeit vom Stopp bis zur Übergabe (`handoff_ms`).
 venv: `~/.local/share/vooox/venv/`
 Whisper-Modelle: `~/.cache/huggingface/hub/`
 

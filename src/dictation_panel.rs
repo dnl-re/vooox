@@ -65,7 +65,14 @@ const WAVE_BARS: usize = 14;
 const WAVE_W: i32 = 80;
 const WAVE_H: i32 = 22;
 
+struct ClipboardRestore {
+    timer: glib::SourceId,
+    transcript: String,
+    previous: Option<String>,
+}
+
 pub struct DictationPanel {
+    clipboard_restore: Rc<RefCell<Option<ClipboardRestore>>>,
     window: ApplicationWindow,
     icon_preview: Label,
     pill_dot: Label,
@@ -75,7 +82,6 @@ pub struct DictationPanel {
     level_meter: Rc<RefCell<Option<audio::LevelMeter>>>,
     level_history: Rc<RefCell<VecDeque<f32>>>,
     timer_source: Rc<RefCell<Option<glib::SourceId>>>,
-    processing_started_at: Rc<Cell<Option<Instant>>>,
     /// Virtual keyboard on /dev/uinput, opened once at startup. None when the
     /// device isn't writable — auto-paste then degrades to clipboard-only.
     virtual_kb: Rc<RefCell<Option<VirtualKeyboard>>>,
@@ -128,6 +134,7 @@ impl DictationPanel {
         };
 
         DictationPanel {
+            clipboard_restore: Rc::new(RefCell::new(None)),
             window,
             icon_preview,
             pill_dot,
@@ -137,7 +144,6 @@ impl DictationPanel {
             level_meter: Rc::new(RefCell::new(None)),
             level_history,
             timer_source: Rc::new(RefCell::new(None)),
-            processing_started_at: Rc::new(Cell::new(None)),
             virtual_kb: Rc::new(RefCell::new(virtual_kb)),
         }
     }
@@ -148,7 +154,6 @@ impl DictationPanel {
             id.remove();
         }
 
-        self.processing_started_at.set(None);
         self.pill_dot.remove_css_class("pill-dot-proc");
         self.pill_dot.remove_css_class("pill-dot-done");
         self.pill_phase.set(PillPhase::Recording);
@@ -204,7 +209,6 @@ impl DictationPanel {
         }
         self.pill_dot.add_css_class("pill-dot-proc");
         self.pill_phase.set(PillPhase::Processing);
-        self.processing_started_at.set(Some(Instant::now()));
         self.start_processing_animation();
     }
 
@@ -245,75 +249,89 @@ impl DictationPanel {
         self.icon_preview.set_visible(!preview.is_empty());
     }
 
-    pub fn finish(&self, full_text: &str, auto_paste: bool) {
+    pub fn finish(&self, full_text: &str, auto_paste: bool, stopped_at: Instant) -> Option<u64> {
         self.icon_preview.set_visible(false);
-        let started_at = self.processing_started_at.get();
-        let remaining = started_at
-            .and_then(|start| Duration::from_millis(600).checked_sub(start.elapsed()))
-            .unwrap_or_default();
-
-        let processing_started_at = Rc::clone(&self.processing_started_at);
-        let window = self.window.clone();
-        let phase = Rc::clone(&self.pill_phase);
-        let dot = self.pill_dot.clone();
-        let timer = self.pill_timer.clone();
-        let history = Rc::clone(&self.level_history);
-        let waveform = self.pill_waveform.clone();
-        let has_text = !full_text.is_empty();
-        glib::timeout_add_local_once(remaining, move || {
-            // A new recording can start before this completion animation runs.
-            if processing_started_at.get() != started_at {
-                return;
-            }
-            dot.remove_css_class("pill-dot-proc");
-            if has_text {
-                phase.set(PillPhase::Done);
-                dot.add_css_class("pill-dot-done");
-                timer.set_text("");
-                start_done_animation(history, waveform, phase, dot, window);
-            } else {
-                phase.set(PillPhase::Recording);
-                window.set_visible(false);
-            }
-        });
-
-        if !has_text {
-            return;
+        self.pill_dot.remove_css_class("pill-dot-proc");
+        if full_text.is_empty() {
+            self.pill_phase.set(PillPhase::Recording);
+            self.window.set_visible(false);
+            return None;
         }
 
-        // Clipboard handling goes through wl-copy rather than GTK: a Wayland
-        // client may only set the selection while it holds focus, and this
-        // panel deliberately never does (see layer_window.rs). wl-copy uses
-        // wlr-data-control, which has no such requirement.
-        if auto_paste {
-            // Save the user's existing clipboard contents, paste the
-            // transcript, then restore the original once the paste has
-            // landed — so dictating doesn't clobber what the user had.
-            //
-            // Only text can be preserved this way; anything else (image,
-            // files) is cleared afterwards instead.
-            let prev = paste::clipboard_get();
-            if !set_clipboard(full_text) {
-                eprintln!("[clipboard] could not set contents — is wl-clipboard installed?");
-            }
-
-            // Give the compositor a moment to hand over selection ownership
-            // before the paste keystroke asks for it back.
-            let handover = remaining + Duration::from_millis(150);
-            schedule_auto_paste(Rc::clone(&self.virtual_kb), handover);
-
-            let restore_after = handover + Duration::from_millis(800);
-            glib::timeout_add_local_once(restore_after, move || match prev {
-                Some(t) => {
-                    paste::clipboard_set(&t);
+        let mut previous = if auto_paste {
+            paste::clipboard_get()
+        } else {
+            None
+        };
+        let copied = set_clipboard(full_text);
+        let copied_ms = stopped_at.elapsed().as_millis() as u64;
+        if copied {
+            if let Some(pending) = self.clipboard_restore.borrow_mut().take() {
+                pending.timer.remove();
+                if previous.as_deref() == Some(pending.transcript.as_str()) {
+                    previous = pending.previous;
                 }
-                None => {
-                    paste::clipboard_clear();
+            }
+        }
+        let pasted = copied && auto_paste && self.paste_now();
+        let handoff_ms = if pasted {
+            let elapsed = stopped_at.elapsed().as_millis() as u64;
+            let pending = Rc::clone(&self.clipboard_restore);
+            let timer = glib::timeout_add_local_once(Duration::from_millis(800), move || {
+                if let Some(restore) = pending.borrow_mut().take() {
+                    if paste::clipboard_get().as_deref() == Some(&restore.transcript) {
+                        match restore.previous {
+                            Some(text) => {
+                                paste::clipboard_set(&text);
+                            }
+                            None => {
+                                paste::clipboard_clear();
+                            }
+                        }
+                    }
                 }
             });
-        } else if !set_clipboard(full_text) {
-            eprintln!("[clipboard] could not set contents — is wl-clipboard installed?");
+            self.clipboard_restore.replace(Some(ClipboardRestore {
+                timer,
+                transcript: full_text.to_owned(),
+                previous,
+            }));
+            Some(elapsed)
+        } else {
+            copied.then_some(copied_ms)
+        };
+
+        let label = match handoff_ms {
+            Some(ms) => {
+                let status = if pasted { "✓" } else { "Kopiert ·" };
+                format!("{status} {}", crate::history::format_wait(ms))
+            }
+            None => "Übergabe fehlgeschlagen".into(),
+        };
+        self.pill_timer.set_text(&label);
+        self.pill_phase.set(PillPhase::Done);
+        self.pill_dot.add_css_class("pill-dot-done");
+        start_done_animation(
+            Rc::clone(&self.level_history),
+            self.pill_waveform.clone(),
+            Rc::clone(&self.pill_phase),
+            self.pill_dot.clone(),
+            self.window.clone(),
+        );
+        handoff_ms
+    }
+
+    fn paste_now(&self) -> bool {
+        let mut slot = self.virtual_kb.borrow_mut();
+        let Some(kb) = slot.as_mut() else {
+            return false;
+        };
+        let shift = paste::focused_app_id().is_some_and(|id| paste::is_terminal(&id));
+        if let Err(error) = kb.paste(shift) {
+            eprintln!("[auto-paste] {error}");
+            return false;
         }
+        true
     }
 }
 
@@ -393,31 +411,6 @@ fn set_clipboard(text: &str) -> bool {
         return true;
     }
     false
-}
-
-/// After processing is visibly done, press the paste shortcut in whatever
-/// window currently has focus. Best-effort: does nothing when the virtual
-/// keyboard could not be opened.
-///
-/// There is no refocusing step any more — the panel is a layer surface with
-/// `keyboard-interactivity=none`, so the target window never lost focus in
-/// the first place.
-fn schedule_auto_paste(kb: Rc<RefCell<Option<VirtualKeyboard>>>, after: Duration) {
-    // Wait until at least the min-processing window has elapsed so the user
-    // sees the "Verarbeitung" indicator finish before the text appears.
-    glib::timeout_add_local_once(after, move || {
-        let shift = paste::focused_app_id()
-            .map(|id| paste::is_terminal(&id))
-            .unwrap_or(false);
-        let mut slot = kb.borrow_mut();
-        let Some(kb) = slot.as_mut() else {
-            eprintln!("[auto-paste] no virtual keyboard — text is in the clipboard");
-            return;
-        };
-        if let Err(e) = kb.paste(shift) {
-            eprintln!("[auto-paste] {e}");
-        }
-    });
 }
 
 // ─── widget builders ────────────────────────────────────────────────────────

@@ -10,7 +10,7 @@ use gtk4::Application;
 use ksni::blocking::Handle;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Activity {
@@ -204,6 +204,7 @@ impl Dictation {
     }
 
     fn stop(self: &Rc<Self>) {
+        let stopped_at = Instant::now();
         let Some(recording) = self.recording.borrow_mut().take() else {
             return;
         };
@@ -221,9 +222,11 @@ impl Dictation {
         let sample_rate = recording.recorder.sample_rate;
         let channels = recording.recorder.channels;
         let samples = recording.recorder.stop_and_take();
+        let recording_ms =
+            samples.len() as u64 * 1000 / u64::from(sample_rate) / u64::from(channels);
         let wav = mono_wav(&samples, sample_rate, channels);
         let updates = self.worker.transcribe(wav, config.language.clone());
-        self.show_final_result(updates, config);
+        self.show_final_result(updates, config, stopped_at, recording_ms);
     }
 
     fn start_preview(self: &Rc<Self>) -> glib::SourceId {
@@ -255,7 +258,13 @@ impl Dictation {
         })
     }
 
-    fn show_final_result(self: &Rc<Self>, updates: Receiver<Transcript>, config: Config) {
+    fn show_final_result(
+        self: &Rc<Self>,
+        updates: Receiver<Transcript>,
+        config: Config,
+        stopped_at: Instant,
+        recording_ms: u64,
+    ) {
         let dictation = Rc::clone(self);
         glib::timeout_add_local(Duration::from_millis(50), move || {
             let result = match updates.try_recv() {
@@ -265,15 +274,19 @@ impl Dictation {
                     Err("Der Transkriptionsdienst wurde beendet.".into())
                 }
             };
+            let text_ready_ms = stopped_at.elapsed().as_millis() as u64;
             let text = result.unwrap_or_else(|error| {
                 dictation.report_error(&error);
                 String::new()
             });
 
-            dictation.panel.finish(&text, config.auto_paste);
+            let handoff_ms = dictation.panel.finish(&text, config.auto_paste, stopped_at);
             if !text.is_empty() {
                 dictation.history.borrow_mut().push(HistoryEntry {
                     text,
+                    recording_ms: Some(recording_ms),
+                    text_ready_ms: Some(text_ready_ms),
+                    handoff_ms,
                     timestamp: history::now_rfc3339(),
                     model: config.model.clone(),
                     language: config.language.clone(),

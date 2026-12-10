@@ -12,6 +12,13 @@ pub struct HistoryEntry {
     pub timestamp: String, // RFC 3339
     pub model: String,
     pub language: String,
+    pub recording_ms: Option<u64>,
+    pub text_ready_ms: Option<u64>,
+    pub handoff_ms: Option<u64>,
+}
+
+pub fn format_wait(ms: u64) -> String {
+    format!("{:.1} s", ms as f64 / 1000.0).replace('.', ",")
 }
 
 pub struct History {
@@ -62,7 +69,11 @@ impl History {
         if let Some(parent) = self.path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
             if let Ok(line) = serde_json::to_string(entry) {
                 let _ = writeln!(f, "{line}");
             }
@@ -124,8 +135,8 @@ pub fn now_rfc3339() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
     use crate::ENV_LOCK;
+    use std::env;
 
     fn with_temp_data<F: FnOnce()>(f: F) {
         let _lock = ENV_LOCK.lock().unwrap();
@@ -141,7 +152,21 @@ mod tests {
             timestamp: "2024-01-01T00:00:00Z".into(),
             model: "small".into(),
             language: "de".into(),
+            recording_ms: Some(2000),
+            text_ready_ms: Some(300),
+            handoff_ms: Some(325),
         }
+    }
+
+    #[test]
+    fn reads_entries_without_timing_fields() {
+        let old: HistoryEntry = serde_json::from_str(
+            r#"{"text":"Hallo","timestamp":"2024-01-01T00:00:00Z","model":"small","language":"de"}"#,
+        ).unwrap();
+        assert_eq!(
+            (old.recording_ms, old.text_ready_ms, old.handoff_ms),
+            (None, None, None)
+        );
     }
 
     #[test]
@@ -177,6 +202,10 @@ mod tests {
             }
             let h2 = History::load();
             assert_eq!(h2.len(), 2);
+            let latest = h2.entries().last().unwrap();
+            assert_eq!(latest.recording_ms, Some(2000));
+            assert_eq!(latest.text_ready_ms, Some(300));
+            assert_eq!(latest.handoff_ms, Some(325));
         });
     }
 }

@@ -50,7 +50,15 @@ fn make_row(entry: &HistoryEntry, list: &ListBox, history: Rc<RefCell<History>>)
         .get(11..16)
         .unwrap_or(&entry.timestamp)
         .to_string();
-    let time_lbl = Label::new(Some(&ts_display));
+    let details = match entry.handoff_ms {
+        Some(ms) => format!(
+            "{ts_display} · {} · {}",
+            entry.model,
+            crate::history::format_wait(ms)
+        ),
+        None => ts_display,
+    };
+    let time_lbl = Label::new(Some(&details));
     time_lbl.add_css_class("dim-label");
     time_lbl.set_valign(gtk4::Align::Start);
 
