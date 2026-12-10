@@ -24,6 +24,9 @@ depends=(
   'wl-clipboard'       # clipboard without focus (wlr-data-control)
   'python'             # sidecar interpreter + venv module for the wizard
   'alsa-lib'           # cpal's backend
+  'curl'
+  'tar'
+  'coreutils'
 )
 makedepends=('cargo' 'git')
 optdepends=(

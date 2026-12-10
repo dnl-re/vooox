@@ -8,6 +8,7 @@ mod history;
 mod history_window;
 mod layer_window;
 mod models;
+mod model_install;
 mod paste;
 mod paths;
 mod settings;

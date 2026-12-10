@@ -12,6 +12,9 @@ pub struct CrispModel {
     pub id: &'static str,
     pub label: &'static str,
     pub file: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub size: u64,
 }
 
 pub const MODELS: &[CrispModel] = &[
@@ -19,11 +22,17 @@ pub const MODELS: &[CrispModel] = &[
         id: "cohere-transcribe-2-q8_0",
         label: "Cohere Transcribe 2 · Q8_0",
         file: "cohere-transcribe-2-q8_0.gguf",
+        url: "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/main/cohere-transcribe-2-q8_0.gguf",
+        sha256: "4f9e7fa9b5af1f4f993d6984f2218ffa38502a8578dc821f99aecefbea561820",
+        size: 2_313_732_064,
     },
     CrispModel {
         id: "cohere-transcribe-2-nano-q8_0",
         label: "Cohere Transcribe 2 Nano · Q8_0",
         file: "cohere-transcribe-2-nano-q8_0.gguf",
+        url: "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/main/cohere-transcribe-2-nano-q8_0.gguf",
+        sha256: "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+        size: 504_498_240,
     },
 ];
 
@@ -102,7 +111,14 @@ impl CrispClient {
             scratch: scratch,
         };
 
-        let binary = std::env::var_os("VOOOX_CRISPASR").unwrap_or_else(|| "crispasr".into());
+        let binary = std::env::var_os("VOOOX_CRISPASR").unwrap_or_else(|| {
+            let managed = crate::model_install::runtime_binary();
+            if managed.is_file() {
+                managed.into_os_string()
+            } else {
+                "crispasr".into()
+            }
+        });
         let mut command = Command::new(&binary);
         command
             .args(["--server", "--host", "127.0.0.1", "--port"])
