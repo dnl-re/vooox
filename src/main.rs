@@ -11,6 +11,7 @@ mod models;
 mod model_install;
 mod paste;
 mod paths;
+mod recovery;
 mod settings;
 mod setup_window;
 mod sidecar;

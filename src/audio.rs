@@ -151,6 +151,16 @@ impl Recorder {
         Ok(Recorder { _stream: stream, samples, sample_rate, channels })
     }
 
+    pub fn pause(&self) -> Result<(), String> {
+        self._stream.pause().map_err(|error| error.to_string())
+    }
+
+    pub fn resume(&self) -> Result<(), String> {
+        self._stream.play().map_err(|error| error.to_string())
+    }
+
+    pub fn shared_samples(&self) -> Arc<Mutex<Vec<f32>>> { Arc::clone(&self.samples) }
+
     /// Number of samples captured so far (without stopping the stream).
     pub fn sample_count(&self) -> usize {
         self.samples.lock().unwrap().len()
@@ -162,13 +172,12 @@ impl Recorder {
         (samples, self.sample_rate, self.channels)
     }
 
-    pub fn stop_and_take(self) -> Vec<f32> {
+    pub fn stop(self) -> Arc<Mutex<Vec<f32>>> {
         let Recorder { _stream, samples, .. } = self;
-        drop(_stream); // stop stream → callback drops its Arc clone
-        Arc::try_unwrap(samples)
-            .map(|m| m.into_inner().unwrap())
-            .unwrap_or_default()
+        drop(_stream);
+        samples
     }
+
 }
 
 // ── Level meter ───────────────────────────────────────────────────────────
@@ -214,6 +223,11 @@ impl LevelMeter {
         };
         stream.play()?;
         Ok(LevelMeter { _stream: stream, level })
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        let result = if paused { self._stream.pause().map_err(|e| e.to_string()) } else { self._stream.play().map_err(|e| e.to_string()) };
+        if let Err(e) = result { eprintln!("[level] {e}"); }
     }
 
     pub fn get(&self) -> f32 {

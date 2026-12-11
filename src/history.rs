@@ -57,27 +57,16 @@ impl History {
         v
     }
 
-    pub fn push(&mut self, entry: HistoryEntry) {
-        if self.entries.len() >= MAX_ENTRIES {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(entry.clone());
-        self.append_line(&entry);
-    }
-
-    fn append_line(&self, entry: &HistoryEntry) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        {
-            if let Ok(line) = serde_json::to_string(entry) {
-                let _ = writeln!(f, "{line}");
-            }
-        }
+    pub fn push(&mut self, entry: HistoryEntry) -> std::io::Result<()> {
+        if let Some(parent) = self.path.parent() { fs::create_dir_all(parent)?; }
+        let mut f = OpenOptions::new().create(true).append(true).open(&self.path)?;
+        let line = serde_json::to_string(&entry)?;
+        writeln!(f, "{line}")?;
+        f.sync_all()?;
+        if let Some(parent) = self.path.parent() { fs::File::open(parent)?.sync_all()?; }
+        if self.entries.len() >= MAX_ENTRIES { self.entries.pop_front(); }
+        self.entries.push_back(entry);
+        Ok(())
     }
 
     pub fn remove_by_timestamp(&mut self, timestamp: &str) {
@@ -173,7 +162,7 @@ mod tests {
     fn push_and_retrieve() {
         with_temp_data(|| {
             let mut h = History::load();
-            h.push(entry("Hallo Welt"));
+            let _ = h.push(entry("Hallo Welt"));
             assert_eq!(h.len(), 1);
             assert_eq!(h.entries().next().unwrap().text, "Hallo Welt");
         });
@@ -184,7 +173,7 @@ mod tests {
         with_temp_data(|| {
             let mut h = History::load();
             for i in 0..55usize {
-                h.push(entry(&format!("text {i}")));
+                let _ = h.push(entry(&format!("text {i}")));
             }
             assert_eq!(h.len(), MAX_ENTRIES);
             // oldest entries were dropped, last one survives
@@ -197,8 +186,8 @@ mod tests {
         with_temp_data(|| {
             {
                 let mut h = History::load();
-                h.push(entry("first"));
-                h.push(entry("second"));
+                let _ = h.push(entry("first"));
+                let _ = h.push(entry("second"));
             }
             let h2 = History::load();
             assert_eq!(h2.len(), 2);

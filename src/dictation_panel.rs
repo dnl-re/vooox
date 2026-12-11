@@ -39,6 +39,11 @@ window.dictation-window { background: transparent; }
     50%  { opacity: 1.0;  }
     100% { opacity: 0.35; }
 }
+.pill-dot-paused {
+    color: #ffcc66;
+    animation: none;
+    opacity: 1.0;
+}
 .pill-dot-proc {
     color: #ffaa00;
     animation: none;
@@ -148,6 +153,26 @@ impl DictationPanel {
         }
     }
 
+    pub fn connect_pause(&self, callback: impl Fn() + 'static) {
+        let click = gtk4::GestureClick::new();
+        click.connect_released(move |_, _, _, _| callback());
+        self.pill_dot.add_controller(click);
+        self.pill_dot.set_tooltip_text(Some("Aufnahme pausieren oder fortsetzen"));
+        self.pill_dot.set_cursor_from_name(Some("pointer"));
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        if paused {
+            self.pill_dot.add_css_class("pill-dot-paused");
+            self.pill_dot.set_text("▶");
+        } else {
+            self.pill_dot.remove_css_class("pill-dot-paused");
+            self.pill_dot.set_text("●");
+        }
+        if let Some(meter) = self.level_meter.borrow().as_ref() { meter.set_paused(paused); }
+        self.pill_phase.set(if paused { PillPhase::Paused } else { PillPhase::Recording });
+    }
+
     pub fn show_recording(&self, device: &cpal::Device) {
         self.icon_preview.set_visible(false);
         if let Some(id) = self.timer_source.borrow_mut().take() {
@@ -156,6 +181,8 @@ impl DictationPanel {
 
         self.pill_dot.remove_css_class("pill-dot-proc");
         self.pill_dot.remove_css_class("pill-dot-done");
+        self.pill_dot.remove_css_class("pill-dot-paused");
+        self.pill_dot.set_text("●");
         self.pill_phase.set(PillPhase::Recording);
         // reset waveform history
         {
@@ -192,7 +219,11 @@ impl DictationPanel {
 
         let mut seconds = 0;
         let timer = self.pill_timer.clone();
+        let phase = Rc::clone(&self.pill_phase);
         let id = glib::timeout_add_local(Duration::from_secs(1), move || {
+            if phase.get() != PillPhase::Recording {
+                return glib::ControlFlow::Continue;
+            }
             seconds += 1;
             timer.set_text(&format!("{:02}:{:02}", seconds / 60, seconds % 60));
             glib::ControlFlow::Continue
@@ -395,6 +426,7 @@ fn start_done_animation(
 #[derive(Clone, Copy, PartialEq)]
 enum PillPhase {
     Recording,
+    Paused,
     Processing,
     Done,
 }
@@ -450,6 +482,7 @@ fn build_pill_dot() -> Label {
     let dot = Label::new(Some("●"));
     dot.add_css_class("pill-dot");
     dot.set_valign(gtk4::Align::Center);
+    dot.set_size_request(24, 28);
     dot
 }
 
@@ -488,6 +521,7 @@ fn build_waveform_area(
         let center_y = h as f64 / 2.0;
         match phase.get() {
             PillPhase::Recording => cr.set_source_rgba(1.0, 0.32, 0.32, 0.95),
+            PillPhase::Paused => cr.set_source_rgba(1.0, 0.8, 0.4, 0.95),
             PillPhase::Processing => cr.set_source_rgba(1.0, 0.68, 0.18, 0.95),
             PillPhase::Done => cr.set_source_rgba(0.15, 0.75, 0.40, 0.95),
         }

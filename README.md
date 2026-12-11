@@ -13,6 +13,8 @@ Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sp
 - **CrispASR** für Cohere Transcribe 2 und Nano als lokale GGUF-Modelle
 - **Modellwechsel** per Tray oder Einstellungen
 - **Kompaktes Aufnahme-Overlay** mit einer Vorschau für Whisper und CrispASR. Die Vorschau ist standardmäßig aktiv und unter **Einstellungen → Allgemein** abschaltbar.
+- **Pause und Fortsetzen** per Mausklick auf den roten Aufnahmepunkt; das gewohnte Tastenkürzel beendet auch ein pausiertes Diktat.
+- **Wiederherstellung** unterbrochener Aufnahmen als Text nach einem Neustart.
 - **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore
 - **Text-Injection** über eine virtuelle Tastatur auf `/dev/uinput` — kein Root, kein Daemon
 - **Zwischenablage über `wlr-data-control`** (`wl-copy`), funktioniert ohne Fenster-Fokus
@@ -39,6 +41,8 @@ Config: `~/.config/vooox/config.toml`
 Verlauf: `~/.local/share/vooox/history.jsonl`
 
 Nach dem Diktat zeigen Overlay und Verlauf die Wartezeit ab Aufnahmestopp an. Sie endet mit dem Senden des Einfügekürzels oder beim reinen Kopieren mit der Übergabe an die Zwischenablage. Pro neuem Verlaufseintrag speichert Vooox lokal die Aufnahmedauer (`recording_ms`), die Zeit vom Stopp bis zum fertigen Text (`text_ready_ms`) und die Zeit vom Stopp bis zur Übergabe (`handoff_ms`).
+Während der Aufnahme sichert Vooox etwa alle fünf Sekunden Audio unter `$XDG_DATA_HOME/vooox/recovery/` (standardmäßig `~/.local/share/vooox/recovery/`). Nach einem Absturz werden die gesicherten Abschnitte beim nächsten Start transkribiert und als begrenzte Vorschau angezeigt. Der vollständige Text kann kopiert oder das Diktat verworfen werden. Die letzten noch nicht gesicherten Sekunden können verloren gehen. Nach erfolgreicher Speicherung des Textes im Verlauf wird die Audiosicherung gelöscht; bei Fehlern bleibt sie erhalten. Die Dateien sind nur für den eigenen Benutzer zugänglich.
+
 venv: `~/.local/share/vooox/venv/`
 Whisper-Modelle: `~/.cache/huggingface/hub/`
 

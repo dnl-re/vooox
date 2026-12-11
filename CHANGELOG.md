@@ -2,12 +2,17 @@
 
 ## Noch nicht veröffentlicht
 
+## 0.3.0 – 2026-12-11
+
 ### Hinzugefügt
 
+- Der Aufnahmepunkt im Overlay pausiert die Aufnahme per Mausklick und setzt sie wieder fort.
+- Aufnahmen werden während des Diktats lokal gesichert und können nach einem Neustart als Text als Vorschau angezeigt, kopiert oder verworfen werden.
 - Nach einem Diktat zeigen Overlay und Verlauf die Wartezeit bis zur Übergabe an. Neue Verlaufseinträge speichern außerdem Aufnahmedauer und Verarbeitungszeiten.
 
 ### Geändert
 
+- Wiederhergestellte Diktate erscheinen direkt als begrenzte Vorschau im Dialog und können vollständig in die Zwischenablage kopiert werden.
 - Auto-Paste sendet das Einfügekürzel direkt nach dem Kopieren, ohne die Abschlussanimation abzuwarten.
 
 ## 0.2.0 – 2026-12-10
