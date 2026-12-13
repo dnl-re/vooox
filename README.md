@@ -4,6 +4,8 @@
 
 # vooox
 
+[![Cargo Audit](https://github.com/dnl-re/vooox/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/dnl-re/vooox/actions/workflows/security.yml)
+
 Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sprechen, nochmal drücken — der transkribierte Text wird direkt ins fokussierte Fenster eingefügt. Alles läuft offline auf dem eigenen Rechner.
 
 ## Features
