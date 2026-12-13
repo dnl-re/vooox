@@ -8,6 +8,7 @@
 
 ### Behoben
 
+- Python-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
 - Rust-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
 
 ## 0.3.0 – 2026-12-11

@@ -18,8 +18,11 @@ jobs:
   audit:
     uses: ./.github/workflows/security.yml
 
+  python-audit:
+    uses: ./.github/workflows/python-security.yml
+
   release:
-    needs: audit
+    needs: [audit, python-audit]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

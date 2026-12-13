@@ -5,6 +5,7 @@
 # vooox
 
 [![Cargo Audit](https://github.com/dnl-re/vooox/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/dnl-re/vooox/actions/workflows/security.yml)
+[![Python Audit](https://github.com/dnl-re/vooox/actions/workflows/python-security.yml/badge.svg?branch=master)](https://github.com/dnl-re/vooox/actions/workflows/python-security.yml)
 
 Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sprechen, nochmal drücken — der transkribierte Text wird direkt ins fokussierte Fenster eingefügt. Alles läuft offline auf dem eigenen Rechner.
 
@@ -197,14 +198,15 @@ Whisper und die optionalen CUDA-Wheels werden aus den in `whisper_server/require
 
 Zum Aktualisieren die direkten und indirekten Abhängigkeiten sowie ihre Hashes aus vertrauenswürdigen Quellen prüfen, die Listen gemeinsam ändern und anschließend die Installation in einer frischen Linux-Umgebung testen. Nicht geprüfte neue Versionen werden nicht automatisch übernommen. Die Hashes schützen nur, solange die Listen und ihre Quellen vertrauenswürdig sind. Der Lockstand wurde mit Python 3.14 auf Linux x86_64 getestet; für andere Python-Versionen müssen passende Wheels verfügbar sein.
 
-## Prüfung von Rust-Abhängigkeiten
+## Prüfung von Abhängigkeiten
 
-Der Workflow `Rust dependency audit` prüft `Cargo.lock` bei Pushes und Pull Requests sowie wöchentlich mit `cargo-audit` gegen die aktuelle RustSec-Datenbank. Ein Release wird erst nach erfolgreicher Prüfung gebaut und veröffentlicht. Bekannte Schwachstellen lassen die Prüfung fehlschlagen; Hinweise auf ungepflegte Pakete bleiben als Warnungen sichtbar. Der Check ersetzt keine vollständige Sicherheitsprüfung und prüft keine Python- oder Systempakete.
+Der Workflow `Rust dependency audit` prüft `Cargo.lock` bei Pushes und Pull Requests mit `cargo-audit` gegen die aktuelle RustSec-Datenbank. Der Workflow `Python dependency audit` prüft die festgeschriebenen Whisper- und CUDA-Abhängigkeiten mit `pip-audit` auf bekannte Sicherheitslücken. Beide laufen auch wöchentlich; ein Release wird erst nach erfolgreichen Prüfungen gebaut und veröffentlicht. Bekannte Schwachstellen lassen die Prüfung fehlschlagen; Hinweise auf ungepflegte Pakete bleiben als Warnungen sichtbar. Die Checks ersetzen keine vollständige Sicherheitsprüfung und prüfen weder bestehende Python-Umgebungen noch Systempakete.
 
-Lokal kann mit einem installierten `cargo-audit` geprüft werden:
+Lokal kann mit installierten `cargo-audit` und `pip-audit` geprüft werden:
 
 ```fish
 cargo audit
+pip-audit --disable-pip --require-hashes --strict -r whisper_server/requirements.txt -r whisper_server/requirements-cuda.txt
 ```
 
 ## Versionen und Releases

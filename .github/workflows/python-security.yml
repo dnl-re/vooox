@@ -1,0 +1,35 @@
+name: Python dependency audit
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  schedule:
+    - cron: '37 6 * * 1'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install verified pip-audit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pip-audit-venv"
+          "$RUNNER_TEMP/pip-audit-venv/bin/python" -m pip install \
+            --require-hashes --only-binary=:all: \
+            -r .github/pip-audit-requirements.txt
+      - name: Audit locked Python dependencies
+        run: |
+          "$RUNNER_TEMP/pip-audit-venv/bin/pip-audit" \
+            --disable-pip --require-hashes --strict \
+            -r whisper_server/requirements.txt \
+            -r whisper_server/requirements-cuda.txt
