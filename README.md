@@ -7,7 +7,7 @@
 [![Cargo Audit](https://github.com/dnl-re/vooox/actions/workflows/security.yml/badge.svg?branch=master)](https://github.com/dnl-re/vooox/actions/workflows/security.yml)
 [![Python Audit](https://github.com/dnl-re/vooox/actions/workflows/python-security.yml/badge.svg?branch=master)](https://github.com/dnl-re/vooox/actions/workflows/python-security.yml)
 
-Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sprechen, nochmal drücken — der transkribierte Text wird direkt ins fokussierte Fenster eingefügt. Alles läuft offline auf dem eigenen Rechner.
+Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sprechen, nochmal drücken: Vooox transkribiert das Diktat lokal und kopiert den Text in die Zwischenablage. Optional fügt Auto-Paste ihn direkt ins fokussierte Fenster ein. Für Einrichtung und Downloads wird eine Internetverbindung benötigt; die Transkription selbst läuft lokal.
 
 ## Features
 
@@ -18,14 +18,14 @@ Lokale Speech-to-Text-Desktop-App für Linux/Wayland. Tastenkürzel drücken, sp
 - **Kompaktes Aufnahme-Overlay** mit einer Vorschau für Whisper und CrispASR. Die Vorschau ist standardmäßig aktiv und unter **Einstellungen → Allgemein** abschaltbar.
 - **Pause und Fortsetzen** per Mausklick auf den roten Aufnahmepunkt; das gewohnte Tastenkürzel beendet auch ein pausiertes Diktat.
 - **Wiederherstellung** unterbrochener Aufnahmen als Text nach einem Neustart.
-- **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore
+- **Auto-Paste** ins fokussierte Fenster mit Clipboard-Restore (optional, standardmäßig deaktiviert)
 - **Text-Injection** über eine virtuelle Tastatur auf `/dev/uinput` — kein Root, kein Daemon
 - **Zwischenablage über `wlr-data-control`** (`wl-copy`), funktioniert ohne Fenster-Fokus
 - **Overlay ohne Fokusklau** per `wlr-layer-shell`: das Zielfenster behält die Tastatur
 - **First-Run-Setup-Wizard**: System-Check, isoliertes Python-venv, optionale GPU-Pakete, Modell-Auswahl
 - **Settings-UI** mit Live-Mikrofon-Pegel, Modell-Download/Löschen, GPU-Status, kopierbarem niri-Keybind
 - **Tray-Icon** und Verlauf der letzten 50 Transkriptionen (JSONL)
-- **AppImage**-Distribution (~3 MB Binary, Python-Welt wird User-lokal aufgebaut)
+- **Arch-Paket** als Release; ein AppImage kann aus dem Quellcode gebaut werden
 
 ## Architektur
 
@@ -53,26 +53,44 @@ CrispASR-Modelle: `$XDG_DATA_HOME/vooox/models/` (Standard `~/.local/share/vooox
 
 ## Installation
 
+Diese README beschreibt den aktuellen Stand des Repositorys. Ein veröffentlichtes Paket kann älter sein; maßgeblich sind seine Versionsnummer und die Release-Hinweise.
+
 ### Arch Linux (empfohlen)
 
-```bash
+Das Paket `vooox-<version>-1-x86_64.pkg.tar.zst` und seine SHA-256-Prüfsumme stehen auf der [Release-Seite](https://github.com/dnl-re/vooox/releases) bereit. Nach dem Download und der Prüfung der Prüfsumme kann das Paket installiert werden:
+
+Beispiel für Version 0.3.0 im Download-Verzeichnis:
+
+```fish
+set vooox_version 0.3.0
+sha256sum --check vooox-$vooox_version-1-x86_64.pkg.tar.zst.sha256
+sudo pacman -U vooox-$vooox_version-1-x86_64.pkg.tar.zst
+```
+
+Alternativ lässt sich ein Paket aus dem ausgecheckten Quellcode bauen und installieren:
+
+```fish
 cd packaging/arch
 makepkg -si
 ```
 
 Installiert nach `/usr/bin/vooox`, den Sidecar nach `/usr/share/vooox/whisper_server/`.
 Der Pfad ist über Versionen hinweg stabil — Tastenkürzel und Autostart zeigen dorthin
-und müssen bei einem Update nicht angefasst werden. Ein Upgrade ist erneut
-`makepkg -si`; `sudo pacman -R vooox` entfernt alles wieder.
+und müssen bei einem Update nicht angefasst werden. Ein Upgrade erfolgt mit dem neuen
+Release-Paket oder erneut mit `makepkg -si`; `sudo pacman -R vooox` entfernt das Paket.
+Lokal heruntergeladene Modelle, die Python-Umgebung, der Verlauf und die Konfiguration
+bleiben dabei erhalten.
 
 Entwicklungspakete enthalten den Git-Stand (z. B. `0.2.0.r91.abcdef0`), `pacman -Qi vooox` zeigt
 also, welcher Commit installiert ist. Beim Bauen laufen die Unit-Tests mit.
 
 Nicht im Paket enthalten sind faster-whisper und die CUDA-Wheels: die installiert der
 Setup-Wizard beim ersten Start in ein User-venv unter `~/.local/share/vooox/venv`.
-Deshalb ist das Paket ~2 MB groß und für CPU- und GPU-Nutzer identisch.
+Das Paket selbst enthält weder Modelle noch die Python- oder CUDA-Abhängigkeiten.
 
 ### AppImage
+
+Ein AppImage kann mit dem unten beschriebenen Build-Skript erstellt werden. Der Release-Workflow veröffentlicht aktuell das Arch-Paket.
 
 ```bash
 chmod +x vooox-x86_64.AppImage
@@ -123,20 +141,28 @@ startet vooox doppelt:
 > **Hinweis:** Entwickelt und getestet unter **niri**. Vorausgesetzt werden `wlr-layer-shell`
 > (für das Overlay), `wl-clipboard` (für die Zwischenablage — ein Wayland-Client darf die
 > Selection sonst nur mit Fokus setzen, und das Overlay nimmt bewusst keinen) und
-> Schreibrecht auf `/dev/uinput` (für Auto-Paste; systemd vergibt es beim Login per ACL).
-> Andere wlroots-Compositoren sollten funktionieren, sind aber ungetestet; unter
-> GNOME/KDE fehlt Layer-Shell. X11 wird nicht mehr unterstützt.
+> Schreibrecht auf `/dev/uinput` (für Auto-Paste; die Berechtigung hängt von der Systemkonfiguration ab). Ohne Auto-Paste steht der Text in der Zwischenablage bereit.
+> Andere Compositoren sind nicht in gleichem Umfang getestet und benötigen die
+> genannten Wayland-Protokolle. X11 wird nicht unterstützt.
 
 ## Modelle
 
-| Modell    | Größe   | Empfohlen für |
-|-----------|---------|---------------|
-| `tiny`    | 75 MB   | CPU, sehr schnell, geringere Qualität |
-| `base`    | 145 MB  | CPU |
-| `small`   | 480 MB  | CPU (Default) |
-| `medium`  | 1.5 GB  | GPU |
-| `large-v2`| 3 GB    | GPU |
-| `large-v3`| 3 GB    | GPU, beste Qualität |
+In **Einstellungen → Modelle** und im Tray stehen Whisper und Cohere zur Auswahl. Die Modellgrößen sind ungefähre Downloadgrößen, keine Angaben zum benötigten Arbeitsspeicher oder VRAM. Die tatsächlich benötigten Ressourcen und die Geschwindigkeit hängen von Hardware und Einstellungen ab.
+
+| Engine | Modell | Größe | Hinweis |
+|--------|--------|------:|---------|
+| faster-whisper | `tiny` | ca. 75 MB | Kleines Modell mit geringerem Ressourcenbedarf |
+| faster-whisper | `base` | ca. 145 MB | Kleines Modell |
+| faster-whisper | `small` | ca. 480 MB | Standard bei neuer Konfiguration |
+| faster-whisper | `medium` | ca. 1,5 GB | Größeres Modell |
+| faster-whisper | `large-v2` | ca. 3 GB | Großes Modell |
+| faster-whisper | `large-v3` | ca. 3 GB | Großes Modell |
+| CrispASR | `cohere-transcribe-2-nano-q8_0` | ca. 0,50 GB | Cohere Transcribe 2 Nano, quantisiert |
+| CrispASR | `cohere-transcribe-2-q8_0` | ca. 2,31 GB | Cohere Transcribe 2, quantisiert |
+
+Die Qualität hängt unter anderem von Sprache, Audio und Modell ab. Whisper nutzt beim ersten Start standardmäßig Deutsch und `small`; die Sprache und das Modell lassen sich ändern. Die Cohere-Modelle unterstützen automatische Spracherkennung und ausgewählte Sprachen, darunter Deutsch und Englisch.
+
+Whisper-Modelle liegen standardmäßig im Hugging-Face-Cache unter `~/.cache/huggingface/hub/`, die Cohere-Dateien unter `$XDG_DATA_HOME/vooox/models/` (standardmäßig `~/.local/share/vooox/models/`). Heruntergeladene Modelle können in den Einstellungen gelöscht werden; das aktive Modell muss vorher gewechselt werden.
 
 ### Cohere Transcribe 2 mit CrispASR
 
@@ -154,7 +180,7 @@ Der Test speichert die Modellauswahl nicht. Für die GUI startest du dasselbe Vo
 
 ## GPU-Beschleunigung für faster-whisper (optional)
 
-Erkennt automatisch NVIDIA-GPUs mit Treiber ≥ 525. Installiert dann `nvidia-cublas-cu12` und `nvidia-cudnn-cu12` in das vooox-eigene venv — kein systemweiter CUDA-Toolkit-Install nötig. Umschaltbar über **Einstellungen → Modelle**.
+Der Assistent prüft auf NVIDIA-GPUs und Treiber ≥ 525. Optional installiert Vooox die in `whisper_server/requirements-cuda.txt` festgelegten CUDA-Wheels ins eigene venv — kein systemweites CUDA-Toolkit ist dafür nötig. Einrichtung und CPU-Option sind unter **Einstellungen → Modelle** verfügbar. Die CrispASR-Laufzeit ist davon getrennt.
 
 Der Sidecar lädt diese Bibliotheken beim Start selbst per `RTLD_GLOBAL` nach: CTranslate2
 sucht sie über `dlopen` nach Soname, die pip-Wheels legen sie aber unter
@@ -163,12 +189,13 @@ sucht sie über `dlopen` nach Soname, die pip-Wheels legen sie aber unter
 ## Tests
 
 ```bash
-cargo test --bin vooox                                            # 26 Rust-Unittests
-python3 -m pytest whisper_server/tests/test_server.py -q          # Sidecar-Tests
+cargo test --locked --bin vooox                                  # Rust-Tests
+cargo build --bin vooox                                          # Binary für den Headless-Test
+python3 -m pytest whisper_server/tests/test_server.py -q          # benötigt pytest und pytest-asyncio
 ./target/debug/vooox --test-pipeline tests/fixtures/hello_de.wav  # Headless-E2E
 ```
 
-Der Headless-Test läuft ohne Wayland. Er verwendet das in Vooox gespeicherte Modell.
+Die Sidecar-Tests benötigen zusätzlich die Python-Abhängigkeiten des Sidecars; eine separate Testumgebung verhindert Änderungen am Vooox-venv. Der Headless-Test läuft ohne Wayland. Er verwendet das in Vooox gespeicherte Modell.
 Das optionale Argument nach der WAV-Datei hat Vorrang vor `VOOOX_MODEL` und der gespeicherten Auswahl.
 
 ## AppImage bauen
