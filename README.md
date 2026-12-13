@@ -195,6 +195,16 @@ Whisper und die optionalen CUDA-Wheels werden aus den in `whisper_server/require
 
 Zum Aktualisieren die direkten und indirekten Abhängigkeiten sowie ihre Hashes aus vertrauenswürdigen Quellen prüfen, die Listen gemeinsam ändern und anschließend die Installation in einer frischen Linux-Umgebung testen. Nicht geprüfte neue Versionen werden nicht automatisch übernommen. Die Hashes schützen nur, solange die Listen und ihre Quellen vertrauenswürdig sind. Der Lockstand wurde mit Python 3.14 auf Linux x86_64 getestet; für andere Python-Versionen müssen passende Wheels verfügbar sein.
 
+## Prüfung von Rust-Abhängigkeiten
+
+Der Workflow `Rust dependency audit` prüft `Cargo.lock` bei Pushes und Pull Requests sowie wöchentlich mit `cargo-audit` gegen die aktuelle RustSec-Datenbank. Ein Release wird erst nach erfolgreicher Prüfung gebaut und veröffentlicht. Bekannte Schwachstellen lassen die Prüfung fehlschlagen; Hinweise auf ungepflegte Pakete bleiben als Warnungen sichtbar. Der Check ersetzt keine vollständige Sicherheitsprüfung und prüft keine Python- oder Systempakete.
+
+Lokal kann mit einem installierten `cargo-audit` geprüft werden:
+
+```fish
+cargo audit
+```
+
 ## Versionen und Releases
 
 Nutzerrelevante Änderungen stehen in [CHANGELOG.md](CHANGELOG.md). Während der

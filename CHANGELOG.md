@@ -6,6 +6,10 @@
 
 - Die Installation von Whisper- und CUDA-Abhängigkeiten verwendet festgelegte Versionen und prüft die SHA-256-Hashes der heruntergeladenen Wheels.
 
+### Behoben
+
+- Rust-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
+
 ## 0.3.0 – 2026-12-11
 
 ### Hinzugefügt
