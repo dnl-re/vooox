@@ -491,29 +491,15 @@ fn spawn_install_thread(tx: mpsc::Sender<InstallMsg>) {
             }
         }
 
+        let requirements = match crate::python_deps::install_requirements(crate::python_deps::Lock::Whisper) {
+            Ok(file) => file,
+            Err(e) => { let _ = tx.send(InstallMsg::Error(format!("Abhängigkeitsliste konnte nicht erstellt werden: {e}"))); return; }
+        };
+        let mut install = vec![venv.join("bin/pip").display().to_string()];
+        install.extend(crate::python_deps::pip_install_args(requirements.path()));
         let steps: &[(&str, Vec<String>)] = &[
-            (
-                "venv anlegen",
-                vec!["python3".into(), "-m".into(), "venv".into(), venv.display().to_string()],
-            ),
-            (
-                "pip aktualisieren",
-                vec![
-                    venv.join("bin/pip").display().to_string(),
-                    "install".into(),
-                    "--upgrade".into(),
-                    "pip".into(),
-                ],
-            ),
-            (
-                "faster-whisper installieren",
-                vec![
-                    venv.join("bin/pip").display().to_string(),
-                    "install".into(),
-                    "faster-whisper".into(),
-                    "websockets".into(),
-                ],
-            ),
+            ("venv anlegen", vec!["python3".into(), "-m".into(), "venv".into(), venv.display().to_string()]),
+            ("Geprüfte Whisper-Abhängigkeiten installieren", install),
         ];
 
         for (label, cmd) in steps {

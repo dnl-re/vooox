@@ -1,0 +1,11 @@
+# Pinned Linux wheels and SHA-256 hashes from PyPI; review before updating.
+# Source distributions are deliberately not permitted by the installer.
+
+nvidia-cublas-cu12==12.9.2.10 \
+    --hash=sha256:e4f53a8ca8c5d6e8c492d0d0a3d565ecb59a751b19cfdaa4f6da0ab2104c1702
+
+nvidia-cuda-nvrtc-cu12==12.9.86 \
+    --hash=sha256:210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4
+
+nvidia-cudnn-cu12==9.24.0.43 \
+    --hash=sha256:f424192dd85e7d29f44be18df2dae4c80d32c67a29c0d42f5c283c40cfdf871c

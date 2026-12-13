@@ -124,8 +124,6 @@ pub enum InstallMsg {
     Error(String),
 }
 
-const CUDA_PACKAGES: &[&str] = &["nvidia-cublas-cu12", "nvidia-cudnn-cu12"];
-
 pub fn estimated_download_label() -> &'static str {
     "ca. 2,2 GB"
 }
@@ -142,10 +140,11 @@ pub fn spawn_cuda_install_thread(tx: mpsc::Sender<InstallMsg>) {
             )));
             return;
         }
-        let mut args: Vec<String> = vec!["install".into()];
-        for p in CUDA_PACKAGES {
-            args.push((*p).into());
-        }
+        let requirements = match crate::python_deps::install_requirements(crate::python_deps::Lock::Cuda) {
+            Ok(file) => file,
+            Err(e) => { let _ = tx.send(InstallMsg::Error(format!("CUDA-Abhängigkeitsliste konnte nicht erstellt werden: {e}"))); return; }
+        };
+        let args = crate::python_deps::pip_install_args(requirements.path());
         let _ = tx.send(InstallMsg::Line(format!(
             "$ {} {}",
             pip.display(),

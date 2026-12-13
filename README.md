@@ -189,6 +189,12 @@ backlog board
 MIT — siehe [LICENSE](LICENSE).
 
 
+## Python-Abhängigkeiten aktualisieren
+
+Whisper und die optionalen CUDA-Wheels werden aus den in `whisper_server/requirements.txt` und `whisper_server/requirements-cuda.txt` festgelegten Versionen installiert. Der Installer verwendet ausschließlich Wheels und prüft deren SHA-256-Hashes; vorhandene Pakete werden bei einer erneuten Einrichtung ersetzt. Die Listen sind in das Binary eingebettet und werden daher auch in Paketen und AppImages verwendet. Bereits eingerichtete Umgebungen werden beim Update nicht nachträglich geprüft oder verändert.
+
+Zum Aktualisieren die direkten und indirekten Abhängigkeiten sowie ihre Hashes aus vertrauenswürdigen Quellen prüfen, die Listen gemeinsam ändern und anschließend die Installation in einer frischen Linux-Umgebung testen. Nicht geprüfte neue Versionen werden nicht automatisch übernommen. Die Hashes schützen nur, solange die Listen und ihre Quellen vertrauenswürdig sind. Der Lockstand wurde mit Python 3.14 auf Linux x86_64 getestet; für andere Python-Versionen müssen passende Wheels verfügbar sein.
+
 ## Versionen und Releases
 
 Nutzerrelevante Änderungen stehen in [CHANGELOG.md](CHANGELOG.md). Während der
