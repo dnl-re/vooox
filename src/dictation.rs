@@ -376,7 +376,6 @@ impl Dictation {
         };
         let updates = self.worker.transcribe(mono_wav(&samples, metadata.sample_rate, metadata.channels), metadata.language.clone());
         self.activity.set(Activity::Processing);
-        self.panel.show_processing();
         let path = path.to_owned();
         let dictation = Rc::clone(self);
         glib::timeout_add_local(Duration::from_millis(50), move || {
@@ -388,10 +387,9 @@ impl Dictation {
             dictation.activity.set(Activity::Idle);
             let text = match result {
                 Ok(text) if !text.trim().is_empty() => text,
-                Ok(_) => { dictation.panel.finish("", false, Instant::now()); dictation.report_error("Die Aufnahme ergab keinen Text. Die Sicherung bleibt erhalten."); return glib::ControlFlow::Break; },
-                Err(e) => { dictation.panel.finish("", false, Instant::now()); dictation.report_error(&format!("Wiederherstellung fehlgeschlagen; die Sicherung bleibt erhalten: {e}")); return glib::ControlFlow::Break; }
+                Ok(_) => return glib::ControlFlow::Break,
+                Err(e) => { dictation.report_error(&format!("Wiederherstellung fehlgeschlagen; die Sicherung bleibt erhalten: {e}")); return glib::ControlFlow::Break; }
             };
-            dictation.panel.finish("", false, Instant::now());
             let entry = HistoryEntry { text: text.clone(), timestamp: history::now_rfc3339(), model: dictation.active_model.borrow().clone().unwrap_or_default(), language: metadata.language.clone(), recording_ms: Some(samples.len() as u64 * 1000 / u64::from(metadata.sample_rate) / u64::from(metadata.channels)), text_ready_ms: None, handoff_ms: None };
             dictation.show_recovered_dialog(path.clone(), entry);
             glib::ControlFlow::Break

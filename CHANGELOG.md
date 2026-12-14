@@ -8,6 +8,7 @@
 
 ### Behoben
 
+- Eine Wiederherstellung ohne erkannten Text öffnet beim Start keine Meldung mehr; die Audiosicherung bleibt erhalten.
 - Python-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
 - Rust-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
 
