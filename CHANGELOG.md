@@ -1,6 +1,6 @@
 # Changelog
 
-## Noch nicht veröffentlicht
+## 0.3.1 – 2026-12-16
 
 ### Geändert
 
@@ -11,6 +11,8 @@
 - Eine Wiederherstellung ohne erkannten Text öffnet beim Start keine Meldung mehr; die Audiosicherung bleibt erhalten.
 - Python-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
 - Rust-Abhängigkeiten mit bekannten Sicherheitsmeldungen wurden aktualisiert.
+
+## Noch nicht veröffentlicht
 
 ## 0.3.0 – 2026-12-11
 
