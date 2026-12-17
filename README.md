@@ -252,6 +252,9 @@ Für ein Release:
    Arch-Paket in einem Arch-Linux-Container und veröffentlicht es zusammen mit
    SHA-256-Prüfsumme und Changelog-Auszug im GitHub Release.
 4. Den Workflow und die Release-Dateien auf GitHub prüfen.
+5. Nach erfolgreicher Veröffentlichung einen Pull Request vom Release-Branch
+   nach `master` öffnen und mit **Rebase and merge** integrieren. Anschließend
+   prüfen, dass `master` die neue Version und den abgeschlossenen Changelog enthält.
 
 Der Workflow kann über **Actions → Build and publish release → Run workflow**
 mit einem bestehenden Versionstag ohne Veröffentlichung getestet werden. Das
